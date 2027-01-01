@@ -48,7 +48,7 @@ Daneben gibt es eine gleichwertige Node.js-Fassung, gegen die dieselben Tests la
 
 ## Geprüft am echten PC
 
-Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung am 1. Januar 2027:
+Supermicro X10SAE (BIOS 2.2a, Startmenü und Plugin mit BIOS 3.2), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung am 1. und 2. Januar 2027:
 
 - **Bildschirm:** Livebild vom BIOS bis zur Anmeldung des Betriebssystems, Maus, Tastatur, Wechsel der Auflösung, weniger Farben
 - **Konsole:** BIOS-Ausgabe, GRUB, Anmeldung und Arbeiten unter Linux
@@ -56,11 +56,15 @@ Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung
 - **Ordner als CD:** in GRUB gelesen, mit langen Namen und Unterordnern, SHA-256 stimmt
 - **Text tippen:** alle Sonderzeichen, deutsches Layout am Anmeldebild und US-Layout in GRUB
 - **Strom:** einschalten, ausschalten, neu starten, ins BIOS-Menü und mit F11 ins Startmenü starten
-- **Plugin:** Memtest86+ 9.20 geladen und durchgereicht, aber vom BIOS nicht gestartet (siehe unten)
+- **Plugin:** Memtest86+ 9.20 startet ab BIOS 3.2 direkt vom durchgereichten Image, über „Nächster Start“ und über das Startmenü (F11, „Intel Virtual CD“)
 
 Ab AMT 11 erscheinen die Laufwerke über USB statt IDE. Dafür antwortet das Programm anders, wenn ein Laufwerk leer ist, weil der PC es sonst laut OpenLAMT ständig zurücksetzt. Das ist nur am Simulator geprüft.
 
-**Einschränkung:** Das BIOS dieses Boards startet nicht direkt vom durchgereichten Image, es bietet das Laufwerk gar nicht erst an, weder im Startmenü (F11) noch im BIOS-Menü oder in der EFI-Shell. Das gilt für Warm- und Kaltstart, mit und ohne AMT-Startvorgabe, und auch mit „Launch Storage OpROM Policy: Legacy Only“. Die Hardware antwortet dort richtig, die Firmware legt nur kein Laufwerk an. Die eingeblendete Taste F7 („One Time Boot Menu“) bewirkt nichts, weder am Bildschirm noch über die Konsole. Über GRUB geht es trotzdem, etwa für Memtest86+ (`c` drücken; `hd0` ist nach `pata` nicht mehr erreichbar, deshalb alle Module vorher laden):
+**BIOS 2.2a startet nicht vom durchgereichten Image:** Es bietet das Laufwerk gar nicht erst an. Mit BIOS 3.2 und dessen Standardwerten geht es, auch wenn die ME noch auf 9.1.1 steht.
+
+**Startmenü:** Die Taste ist auf diesem Board F11. Das eingeblendete F7 („One Time Boot Menu“) bewirkt auch mit BIOS 3.2 nichts, weder am Bildschirm noch über die Konsole. Wird eine falsche Taste gewählt und startet stattdessen Memtest86+, bleibt es durch die wiederholten Tastendrücke stehen; dann neu starten.
+
+**Ohne BIOS-Update** geht es über GRUB, etwa für Memtest86+ (`c` drücken; `hd0` ist nach `pata` nicht mehr erreichbar, deshalb alle Module vorher laden):
 
     insmod ls
     insmod iso9660
