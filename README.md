@@ -4,9 +4,9 @@
 
 Steuert PCs mit Intel AMT aus dem Browser, auch wenn kein Betriebssystem läuft. Zugeschnitten auf die Haswell-Generation (AMT 9.x).
 
-- **Bildschirm:** Livebild mit Maus und Tastatur, Vollbild, Zustimmungscode
+- **Bildschirm:** Livebild mit Maus und Tastatur, Text tippen lassen, Vollbild, Zustimmungscode
 - **Konsole:** serielle Konsole (Serial over LAN)
-- **Laufwerke:** ISO- und Disketten-Images durchreichen (nur lesbar) und davon starten
+- **Laufwerke:** ISO- und Disketten-Images durchreichen (nur lesbar) und davon starten, oder einen Ordner als CD einbinden
 - **Strom:** einschalten, ausschalten, neu starten, ins BIOS oder ins Startmenü starten
 - **Plugins:** Memtest86+ laden und als Image zum Starten anbieten
 - **Info:** Hardware und Ereignisprotokoll
@@ -23,6 +23,14 @@ Beenden mit „Programm beenden“ in der Oberfläche oder Strg+C im Terminal. `
 ## Startmenü und Funktionstasten
 
 Alle F-Tasten gehen an den PC, auch über die Knöpfe unter dem Bild. Unter „Nächster Start“ drückt „ins Startmenü“ die gewählte Taste während des Starts so lange, bis das Menü bedient wird. Welche Taste die richtige ist, zeigt der PC beim Einschalten an: Supermicro nutzt F11, andere Hersteller F7, F8, F9, F12 oder Esc.
+
+## Ordner als CD
+
+Bei „CD“ → „Image wählen“ bindet „Diesen Ordner als CD einbinden“ den geöffneten Ordner ein, etwa um Treiber auf den PC zu bringen. Der PC sieht eine normale, nur lesbare CD mit langen Dateinamen; eine Zwischendatei entsteht nicht. Versteckte Dateien sind dabei, Verknüpfungen auf Ordner nicht. Jede Datei muss kleiner als 4 GB sein, möglich sind 20.000 Dateien und Ordner mit Namen bis 103 Zeichen. Gezeigt wird der Stand beim Einbinden: Für neue oder geänderte Dateien den Ordner neu einbinden. Starten kann der PC von so einer CD nicht.
+
+## Text tippen
+
+„Text tippen“ unter dem Bild gibt einen eingefügten Text Taste für Taste ein, zum Beispiel ein langes Passwort oder Befehle für GRUB. Das gewählte Tastaturlayout muss zu dem auf dem PC passen: Deutsch oder Englisch (USA), das BIOS und GRUB meist nutzen. Ein Tastendruck oder Klick im Bild bricht ab.
 
 ## Memtest86+
 
@@ -45,8 +53,12 @@ Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung
 - **Bildschirm:** Livebild vom BIOS bis zur Anmeldung des Betriebssystems, Maus, Tastatur, Wechsel der Auflösung, weniger Farben
 - **Konsole:** BIOS-Ausgabe, GRUB, Anmeldung und Arbeiten unter Linux
 - **Laufwerke:** Linux vom Image gestartet, ganzes Image gelesen (36 MB in 35 s), SHA-256 stimmt
+- **Ordner als CD:** in GRUB gelesen, mit langen Namen und Unterordnern, SHA-256 stimmt
+- **Text tippen:** alle Sonderzeichen, deutsches Layout am Anmeldebild und US-Layout in GRUB
 - **Strom:** einschalten, ausschalten, neu starten, ins BIOS-Menü und mit F11 ins Startmenü starten
 - **Plugin:** Memtest86+ 9.20 geladen und durchgereicht, aber vom BIOS nicht gestartet (siehe unten)
+
+Ab AMT 11 erscheinen die Laufwerke über USB statt IDE. Dafür antwortet das Programm anders, wenn ein Laufwerk leer ist, weil der PC es sonst laut OpenLAMT ständig zurücksetzt. Das ist nur am Simulator geprüft.
 
 **Einschränkung:** Das BIOS dieses Boards startet nicht direkt vom durchgereichten Image, es bietet das Laufwerk gar nicht erst an, weder im Startmenü (F11) noch im BIOS-Menü oder in der EFI-Shell. Das gilt für Warm- und Kaltstart, mit und ohne AMT-Startvorgabe, und auch mit „Launch Storage OpROM Policy: Legacy Only“. Die Hardware antwortet dort richtig, die Firmware legt nur kein Laufwerk an. Die eingeblendete Taste F7 („One Time Boot Menu“) bewirkt nichts, weder am Bildschirm noch über die Konsole. Über GRUB geht es trotzdem, etwa für Memtest86+ (`c` drücken; `hd0` ist nach `pata` nicht mehr erreichbar, deshalb alle Module vorher laden):
 
@@ -93,9 +105,10 @@ Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung
 | `src/wsman.js`, `src/xml.js`, `src/device.js` | Verwaltung: Status, Strom, Zustimmung, Hardware |
 | `src/redirection.js` | Öffnet die Kanäle auf Port 16994/16995 |
 | `src/serial.js`, `src/drives.js`, `src/atapi.js` | Konsole und Laufwerke |
+| `src/iso.js` | Ordner als CD |
 | `src/server.js`, `src/store.js` | Lokaler Server und PC-Liste |
 | `src/plugins.js` | Plugins laden und prüfen |
-| `public/` | Oberfläche; `rfb.js` dekodiert das Bild |
+| `public/` | Oberfläche; `rfb.js` dekodiert das Bild, `layouts.js` kennt die Tastaturlayouts |
 | `packaging/` | AppImage und Lizenztexte |
 | `sim/` | Nachgebauter AMT-PC für Tests und Vorführung |
 
@@ -111,6 +124,6 @@ Jeder Push läuft durch die CI. Ein Tag wie `v0.1.0`, passend zur Version in `ru
 
 [GNU Affero General Public License, Version 3](LICENSE) (AGPL-3.0-only). Die Lizenzen der enthaltenen Bibliotheken liegen dem AppImage bei.
 
-Protokolldetails und die Laufwerks-Kennseiten in `src/atapi.js` und `rust/src/atapi.rs` stammen aus [MeshCommander/MeshCentral](https://github.com/Ylianst/MeshCentral) (Ylian Saint-Hilaire, Intel) unter der [Apache-Lizenz 2.0](LICENSES/Apache-2.0.txt).
+Protokolldetails und die Laufwerks-Kennseiten in `src/atapi.js` und `rust/src/atapi.rs` stammen aus [MeshCommander/MeshCentral](https://github.com/Ylianst/MeshCentral) (Ylian Saint-Hilaire, Intel) unter der [Apache-Lizenz 2.0](LICENSES/Apache-2.0.txt). Die Antworten leerer Laufwerke über USB folgen [OpenLAMT](https://github.com/Srv-02/OpenLAMT) (Apache-Lizenz 2.0).
 
 Intel, Intel AMT und vPro sind Marken der Intel Corporation. Dieses Projekt steht in keiner Verbindung zu Intel.

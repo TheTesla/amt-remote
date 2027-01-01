@@ -1,8 +1,9 @@
 //! IDE redirection: presents image files to the PC as CD and floppy drive, read-only.
 
 use crate::{
-    atapi::{self, Drive, MEDIUM_ERROR, Reply, Sense},
+    atapi::{self, Bus, Drive, MEDIUM_ERROR, Reply, Sense},
     error::{Code, Error, Result},
+    iso::Folder,
     redirection::{self, Channel, skip},
     transport::{Stream, Target},
 };
@@ -33,7 +34,7 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// Receive timeout 30 s, no send timeout, heartbeat 20 s, protocol version 1.
 const OPEN: [u8; 10] = [0x30, 0x75, 0, 0, 0x20, 0x4e, 1, 0, 0, 0];
 
-/// Which images to attach, and when the PC sees them.
+/// Which images to attach, and when the PC sees them. The CD may also be a folder.
 #[derive(Clone)]
 pub struct Images {
     pub cd: Option<PathBuf>,
@@ -47,8 +48,13 @@ pub enum Start {
     NextBoot,
 }
 
+enum Source {
+    File(File),
+    Folder(Folder),
+}
+
 struct Image {
-    file: File,
+    source: Source,
     sectors: u64,
     info: Arc<Medium>,
 }
@@ -87,7 +93,7 @@ pub struct Drives {
 }
 
 impl Drives {
-    pub async fn open(target: &Target, images: Images) -> Result<Self> {
+    pub async fn open(target: &Target, images: Images, bus: Bus) -> Result<Self> {
         let Images { cd, floppy, start } = images.clone();
         if cd.is_none() && floppy.is_none() {
             return Err(Error::new(Code::Image, "Kein Image ausgewählt."));
@@ -103,7 +109,7 @@ impl Drives {
         let (ready, opened) = oneshot::channel();
         let mut drives = Self { images, cd: info(&cd), floppy: info(&floppy), error: error.clone(), stop: stop.clone(), task: None };
         drives.task = Some(tokio::spawn(async move {
-            if let Err(e) = session(stream, cd, floppy, start, ready, stop).await {
+            if let Err(e) = session(stream, [cd, floppy], start, bus, ready, stop).await {
                 *error.lock().unwrap() = Some(e.message);
             }
         }));
@@ -170,6 +176,14 @@ impl Image {
         };
         // Checked before opening: opening a pipe or device could block or have side effects.
         let meta = tokio::fs::metadata(path).await.map_err(failed)?;
+        if meta.is_dir() && drive == Drive::Cd {
+            let folder = Folder::open(path).await?;
+            return Ok(Self {
+                sectors: folder.size.div_ceil(drive.sector()),
+                info: Arc::new(Medium { name: folder.name.clone(), size: folder.size, read: AtomicU64::new(0) }),
+                source: Source::Folder(folder),
+            });
+        }
         if !meta.is_file() {
             return Err(error(format!("„{shown}“ ist keine Datei.")));
         }
@@ -178,7 +192,7 @@ impl Image {
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         Ok(Self {
-            file: File::open(path).await.map_err(failed)?,
+            source: Source::File(File::open(path).await.map_err(failed)?),
             sectors: meta.len().div_ceil(drive.sector()),
             info: Arc::new(Medium { name, size: meta.len(), read: AtomicU64::new(0) }),
         })
@@ -187,12 +201,17 @@ impl Image {
     /// Reads a block; a last sector that is cut short is filled with zeros.
     async fn read(&mut self, at: u64, size: u64) -> io::Result<Vec<u8>> {
         let mut block = vec![0; size as usize];
-        self.file.seek(SeekFrom::Start(at)).await?;
-        let mut done = 0;
-        while done < block.len() {
-            match self.file.read(&mut block[done..]).await? {
-                0 => break,
-                n => done += n,
+        match &mut self.source {
+            Source::Folder(f) => f.read(&mut block, at).await?,
+            Source::File(f) => {
+                f.seek(SeekFrom::Start(at)).await?;
+                let mut done = 0;
+                while done < block.len() {
+                    match f.read(&mut block[done..]).await? {
+                        0 => break,
+                        n => done += n,
+                    }
+                }
             }
         }
         self.info.read.fetch_add(size, Ordering::Relaxed);
@@ -223,15 +242,15 @@ struct Transfer {
 /// Serves the PC until told to stop (Ok) or the device ends the session (Err).
 async fn session(
     stream: Stream,
-    cd: Option<Image>,
-    floppy: Option<Image>,
+    [cd, floppy]: [Option<Image>; 2],
     start: Start,
+    bus: Bus,
     ready: oneshot::Sender<()>,
     stop: CancellationToken,
 ) -> Result<()> {
     let (reader, out) = split(stream);
     let (events, incoming) = mpsc::unbounded_channel();
-    let mut host = Host { out, sequence: 0, cd, floppy, chunk: MAX_CHUNK, ready: Some(ready) };
+    let mut host = Host { out, sequence: 0, cd, floppy, bus, chunk: MAX_CHUNK, ready: Some(ready) };
     let result = tokio::select! {
         () = stop.cancelled() => None,
         end = receive(reader, events) => Some(end),
@@ -257,6 +276,7 @@ struct Host<W> {
     sequence: u32,
     cd: Option<Image>,
     floppy: Option<Image>,
+    bus: Bus,
     chunk: u64,
     ready: Option<oneshot::Sender<()>>,
 }
@@ -312,7 +332,7 @@ impl<W: AsyncWrite + Unpin> Host<W> {
 
     async fn command(&mut self, c: Command) -> Result<Option<Transfer>> {
         let sectors = self.image(c.drive).map_or(0, |i| i.sectors);
-        match atapi::answer(c.drive, &c.cdb, sectors) {
+        match atapi::answer(c.drive, &c.cdb, sectors, self.bus) {
             Reply::Good => self.status(c.drive, None).await?,
             Reply::Error(e) => self.status(c.drive, Some(e)).await?,
             Reply::Data(d) => self.data(c.drive, c.dma, &d, true).await?,

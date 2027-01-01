@@ -52,7 +52,7 @@ export async function startServer({ port = 3650, file, pluginSource, ports = (h)
     let status;
     try { status = await device.status(); } catch (e) { wsman.close(); throw e; }
     if (accepted) await store.trust(host.id, accepted);
-    const s = { id: crypto.randomUUID(), device, wsman, target: { ...target, port: ports(host).redirection }, drives: null, driveError: null, channels: new Set() };
+    const s = { id: crypto.randomUUID(), device, wsman, target: { ...target, port: ports(host).redirection }, usb: parseInt(status.version, 10) >= 11, drives: null, driveError: null, channels: new Set() };
     sessions.set(s.id, s);
     return { id: s.id, status };
   }
@@ -71,7 +71,7 @@ export async function startServer({ port = 3650, file, pluginSource, ports = (h)
     s.drives?.close();
     s.drives = null;
     s.driveError = null;
-    const drives = await openDrives(s.target, { cd, floppy, start });
+    const drives = await openDrives(s.target, { cd, floppy, start, usb: s.usb });
     if (!sessions.has(s.id)) { drives.close(); session(s.id); }
     s.drives = drives;
     s.images = { cd, floppy, start };

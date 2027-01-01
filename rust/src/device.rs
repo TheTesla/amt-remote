@@ -1,6 +1,7 @@
 //! What the remote control does with a PC, in terms the user interface needs.
 
 use crate::{
+    atapi::Bus,
     digest::hex,
     error::{Code, Error, Result},
     wsman::{Arg, Element, Wsman},
@@ -57,6 +58,13 @@ pub struct Status {
     power: Power,
     features: Features,
     consent: Consent,
+}
+impl Status {
+    /// AMT 11 replaced the IDE drives by USB ones.
+    pub fn bus(&self) -> Bus {
+        let major = self.version.as_deref().and_then(|v| v.split('.').next()?.parse::<u32>().ok());
+        if major.is_some_and(|m| m >= 11) { Bus::Usb } else { Bus::Ide }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]

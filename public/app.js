@@ -1,5 +1,6 @@
 import { Terminal } from '/vendor/xterm.mjs';
 import { ScreenView } from '/screen.js';
+import { LAYOUTS, strokes } from '/layouts.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -57,7 +58,7 @@ function ask({ title, content = [], ok, cancel = 'Abbrechen', submit = () => tru
     d.onclose = () => { if (!d.open) finish(null); };
     ask.finish = finish;
     d.showModal();
-    ($('input, select', d) ?? button).focus();
+    ($('input, textarea, select', d) ?? button).focus();
   });
 }
 const field = (label, input, hint) => el('label', { className: 'field' }, label, input, hint ? el('span', { className: 'hint' }, hint) : null);
@@ -69,6 +70,11 @@ function notify(message, action) {
   const b = $('#notice-action');
   b.hidden = !action;
   if (action) { b.textContent = action.label; b.onclick = action.run; }
+}
+/** A message that goes away by itself. */
+function notifyBriefly(message) {
+  notify(message);
+  setTimeout(() => { if ($('#notice-text').textContent === message) notify(null); }, 6000);
 }
 /** Runs an action of a button: blocks the button meanwhile and shows errors. */
 const guarded = (button, fn) => async () => {
@@ -242,7 +248,7 @@ function renderStage() {
   const live = screenState === 'live';
   $('#screen').hidden = !live;
   $('#stage-message').hidden = live;
-  $$('.tools button[data-keys], #fkeys button, #fullscreen').forEach((b) => { b.disabled = !live; });
+  $$('.tools button[data-keys], #fkeys button, #type-text, #fullscreen').forEach((b) => { b.disabled = !live; });
   if (live) return;
   const [message, label, run] = screenObstacle();
   $('#stage-message p').textContent = message;
@@ -291,6 +297,29 @@ for (let n = 1; n <= 12; n++) {
   pressFor(b, `F${n}`);
   $('#fkeys').append(b);
 }
+$('#type-text').onclick = async () => {
+  const input = el('textarea', { required: true, rows: 4, spellcheck: false, autocomplete: 'off' });
+  const layout = el('select', {}, ...Object.entries(LAYOUTS).map(([value, l]) => el('option', { value }, l.name)));
+  layout.value = localStorage.getItem('layout') ?? 'de';
+  const keys = await ask({
+    title: 'Text auf dem PC tippen', ok: 'Tippen',
+    content: [field('Text', input, 'Mit Strg+V einfügen. Ein Zeilenende wird als Enter getippt.'), field('Tastaturlayout auf dem PC', layout, 'BIOS und GRUB nutzen meist Englisch (USA).')],
+    submit: () => {
+      const { keys: found, missing } = strokes(input.value, layout.value);
+      if (missing.length) throw new Error(`Diese Zeichen gibt es auf dieser Tastatur nicht: ${missing.join(' ')}`);
+      localStorage.setItem('layout', layout.value);
+      return found;
+    },
+  });
+  if (!keys) return;
+  stopPressing();
+  $('#screen').focus();
+  let typed = 0;
+  const show = (n) => { typed = n; $('#notice-text').textContent = `Text wird getippt: ${n} von ${keys.length} Tasten`; };
+  notify(' ', { label: 'Aufhören', run: () => { screen.stopTyping(); $('#screen').focus(); } });
+  show(0);
+  if (await screen.type(keys, show)) notify(null); else notifyBriefly(`Nach ${typed} von ${keys.length} Tasten aufgehört.`);
+};
 $('#fullscreen').onclick = async () => {
   await $('#stage').requestFullscreen();
   navigator.keyboard?.lock?.().catch(() => {}); // lets Esc and Alt+Tab through where supported
@@ -337,7 +366,7 @@ function stopPressing() {
   pressing = null;
   notify(null);
 }
-for (const event of ['keydown', 'pointerdown']) $('#screen').addEventListener(event, stopPressing);
+for (const event of ['keydown', 'pointerdown']) $('#screen').addEventListener(event, () => { stopPressing(); screen.stopTyping(); });
 $('#menu-key').value = localStorage.getItem('menu-key') ?? 'F11';
 $('#menu-key').onchange = () => localStorage.setItem('menu-key', $('#menu-key').value);
 $('#boot').onchange = render;
@@ -378,6 +407,7 @@ $('#disconnect').onclick = disconnect;
 async function pickFile(kind) {
   const list = el('div', { className: 'files' });
   const where = text();
+  const use = el('button', { type: 'button' }, 'Diesen Ordner als CD einbinden');
   const open = async (dir) => {
     const r = await api('GET', `/files?dir=${encodeURIComponent(dir ?? '')}`);
     where.textContent = r.dir;
@@ -387,10 +417,11 @@ async function pickFile(kind) {
       ...(r.parent ? [row('Übergeordneter Ordner', true, go(r.parent))] : []),
       ...r.entries.map((e) => row(e.name, e.folder, e.folder ? go(e.path) : () => { localStorage.setItem('folder', r.dir); ask.finish(e.path); }, e.folder ? null : size(e.size))),
     );
+    use.onclick = () => { localStorage.setItem('folder', r.dir); ask.finish(r.dir); };
     if (!r.entries.length) list.append(text('Hier liegen keine Images (.iso, .img).'));
   };
   await open(localStorage.getItem('folder')).catch(() => open());
-  return ask({ title: kind === 'cd' ? 'CD-Image wählen' : 'Disketten-Image wählen', content: [where, list] });
+  return ask({ title: kind === 'cd' ? 'CD-Image wählen' : 'Disketten-Image wählen', content: [where, list, ...(kind === 'cd' ? [el('div', { className: 'row' }, use)] : [])] });
 }
 
 const chosen = {};
@@ -405,8 +436,7 @@ async function attachDrive(kind) {
   notify('Image wird eingebunden …');
   await attach(wanted, $('#at-reboot').checked ? 'reboot' : 'now');
   const done = $('#at-reboot').checked ? 'Das Image erscheint auf dem PC nach dem nächsten Start.' : 'Das Image ist eingebunden.';
-  notify(done);
-  setTimeout(() => { if ($('#notice-text').textContent === done) notify(null); }, 6000);
+  notifyBriefly(done);
 }
 for (const d of $$('[data-drive]')) { const b = $('button', d); b.onclick = guarded(b, () => attachDrive(d.dataset.drive)); }
 $('#detach').onclick = guarded($('#detach'), async () => { current.drives = await device('DELETE', '/drives'); notify(null); });

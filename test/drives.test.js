@@ -144,7 +144,8 @@ test('end of the session is reported once, with a reason', async (t) => {
   assert.deepEqual(reasons, ['CONNECTION']);
 });
 
-test('refuses missing files, folders and empty images before contacting the device', async () => {
-  for (const file of [path.join(dir, 'fehlt.iso'), dir, image('leer.iso', 0)]) await assert.rejects(openImage(file, 2048), { code: 'IMAGE' });
+test('refuses missing files, empty images and folders as floppy before contacting the device', async () => {
+  for (const file of [path.join(dir, 'fehlt.iso'), image('leer.iso', 0)]) await assert.rejects(openImage(file, CD), { code: 'IMAGE' });
+  await assert.rejects(openImage(dir, FLOPPY), { code: 'IMAGE', message: /keine Datei/ });
   await assert.rejects(openDrives({ host: '127.0.0.1', port: 1, user: 'a', password: 'b' }, {}), { code: 'IMAGE' });
 });

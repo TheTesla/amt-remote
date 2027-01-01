@@ -71,8 +71,18 @@ const FEATURES: &[(u16, u8, &[u8])] = &[
     (0x105, 0x03, &[]),                             // timeout
 ];
 
+/// How the PC sees the drives: over IDE up to AMT 10, over USB from AMT 11 on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bus {
+    Ide,
+    Usb,
+}
+
 /// `sectors` is the size of the medium, 0 when the drive is empty.
-pub fn answer(drive: Drive, cdb: &[u8; 12], sectors: u64) -> Reply {
+///
+/// Over USB, an error in place of requested data makes the PC reset the drive over and over, so such requests
+/// get an answer (finding of OpenLAMT, Apache-2.0).
+pub fn answer(drive: Drive, cdb: &[u8; 12], sectors: u64, bus: Bus) -> Reply {
     let be16 = |i: usize| u16::from_be_bytes([cdb[i], cdb[i + 1]]);
     let be32 = |i: usize| u32::from_be_bytes([cdb[i], cdb[i + 1], cdb[i + 2], cdb[i + 3]]);
     let limit = usize::from(be16(7));
@@ -86,18 +96,24 @@ pub fn answer(drive: Drive, cdb: &[u8; 12], sectors: u64) -> Reply {
         _ => Reply::Read { lba, count },
     };
     let is_cd = drive == Drive::Cd;
+    let sector = drive.sector() as u32;
+    // For requests the drive cannot fulfil.
+    let refused = |e| if bus == Bus::Usb { Reply::Good } else { Reply::Error(e) };
 
     match cdb[0] {
         0x1b => return Reply::Good, // start/stop
-        0x4a if cdb[1] & 1 == 0 => return Reply::Error(BAD_FIELD),
+        0x4a if cdb[1] & 1 == 0 => return refused(BAD_FIELD),
         0x4a if cdb[4] & 0x10 == 0 => return limited(vec![0, 2, 0x80, 0x10], limit),
         0x4a => return limited(vec![0, 6, 0x04, 0x10, 0, if sectors > 0 { 2 } else { 0 }, 0, 0], limit), // medium status, no change
-        _ if sectors == 0 => return Reply::Error(NO_MEDIUM),
+        _ if sectors > 0 => {}
+        _ if bus == Bus::Ide => return Reply::Error(NO_MEDIUM),
+        0x00 | 0x08 | 0x28 | 0xa8 | 0x1a | 0x43 | 0x51 | 0x52 => return Reply::Good,
+        0x25 => return Reply::Data([[0; 4], sector.to_be_bytes()].concat()),
+        0x23 => return limited([[0, 0, 0, 8], [0; 4], (0x0300_0000 | sector).to_be_bytes()].concat(), limit), // no medium
         _ => {}
     }
-    let last = u32::try_from(sectors - 1).unwrap_or(u32::MAX);
+    let last = u32::try_from(sectors.saturating_sub(1)).unwrap_or(u32::MAX);
     let total = last.saturating_add(1);
-    let sector = drive.sector() as u32;
 
     match cdb[0] {
         0x00 | 0x1e => Reply::Good, // test unit ready, allow removal
@@ -107,7 +123,7 @@ pub fn answer(drive: Drive, cdb: &[u8; 12], sectors: u64) -> Reply {
         0x0a | 0x2a | 0x2e | 0xaa => Reply::Error(WRITE_PROTECTED),
         0x25 => Reply::Data([last.to_be_bytes(), sector.to_be_bytes()].concat()),
         0x1a if cdb[2] == 0x3f && cdb[3] == 0 => limited(vec![0, if is_cd { 0x05 } else { 0 }, 0x80, 0], cdb[4].into()),
-        0x1a => Reply::Error(BAD_FIELD),
+        0x1a => refused(BAD_FIELD),
         0x5a => match mode_page(drive, cdb[2] & 0x3f, sectors) {
             Some((medium, page)) => {
                 let mut d = vec![0, page.len() as u8 + 6, medium, 0x80, 0, 0, 0, 0];
@@ -148,6 +164,20 @@ pub fn answer(drive: Drive, cdb: &[u8; 12], sectors: u64) -> Reply {
             let mut d = (list.len() as u32 + 4).to_be_bytes().to_vec();
             d.extend([0, 0, 0, 0x08]);
             d.extend(list);
+            limited(d, limit)
+        }
+        0x43 | 0x46 => refused(BAD_COMMAND),
+        0x51 if is_cd && bus == Bus::Usb => {
+            let mut d = vec![0, 0x20, 0x0e, 1, 1, 1, 1]; // finished disc with one session and one track
+            d.resize(34, 0);
+            limited(d, limit)
+        }
+        0x52 if is_cd && bus == Bus::Usb => {
+            let mut d = vec![0, 0x22, 1, 1, 0, 0x04, 0x01]; // the only track: number, session, data, size, last address
+            d.resize(24, 0);
+            d.extend(total.to_be_bytes());
+            d.extend(last.to_be_bytes());
+            d.resize(36, 0);
             limited(d, limit)
         }
         0xac => Reply::Data(vec![0, 0, 0, 4, 0x02, 0, 0, 0]), // performance
@@ -198,19 +228,22 @@ mod tests {
 
     #[test]
     fn empty_drive_has_no_medium() {
-        assert_eq!(answer(Drive::Cd, &cdb(&[0]), 0), Reply::Error(NO_MEDIUM));
+        assert_eq!(answer(Drive::Cd, &cdb(&[0]), 0, Bus::Ide), Reply::Error(NO_MEDIUM));
     }
 
     #[test]
     fn reads_up_to_the_last_sector_only() {
-        assert_eq!(answer(Drive::Cd, &cdb(&[0x28, 0, 0, 0, 0, 8, 0, 0, 2]), 10), Reply::Read { lba: 8, count: 2 });
-        assert_eq!(answer(Drive::Cd, &cdb(&[0x28, 0, 0, 0, 0, 9, 0, 0, 2]), 10), Reply::Error(OUT_OF_RANGE));
-        assert_eq!(answer(Drive::Cd, &cdb(&[0xa8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]), 10), Reply::Error(OUT_OF_RANGE));
+        assert_eq!(answer(Drive::Cd, &cdb(&[0x28, 0, 0, 0, 0, 8, 0, 0, 2]), 10, Bus::Ide), Reply::Read { lba: 8, count: 2 });
+        assert_eq!(answer(Drive::Cd, &cdb(&[0x28, 0, 0, 0, 0, 9, 0, 0, 2]), 10, Bus::Ide), Reply::Error(OUT_OF_RANGE));
+        assert_eq!(
+            answer(Drive::Cd, &cdb(&[0xa8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]), 10, Bus::Ide),
+            Reply::Error(OUT_OF_RANGE)
+        );
     }
 
     #[test]
     fn short_read_command_ignores_the_upper_bits() {
-        assert_eq!(answer(Drive::Floppy, &cdb(&[0x08, 0xe0, 0, 3, 0]), 2880), Reply::Read { lba: 3, count: 256 });
+        assert_eq!(answer(Drive::Floppy, &cdb(&[0x08, 0xe0, 0, 3, 0]), 2880, Bus::Ide), Reply::Read { lba: 3, count: 256 });
     }
 
     #[test]
@@ -221,7 +254,8 @@ mod tests {
                     let mut c = [fill; 12];
                     c[0] = op;
                     for sectors in [0, 1, 2880, u64::from(u32::MAX) + 9] {
-                        let _ = answer(drive, &c, sectors);
+                        let _ = answer(drive, &c, sectors, Bus::Ide);
+                        let _ = answer(drive, &c, sectors, Bus::Usb);
                     }
                 }
             }

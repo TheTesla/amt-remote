@@ -6,6 +6,7 @@ mod digest;
 mod drives;
 mod error;
 mod files;
+mod iso;
 mod plugins;
 mod redirection;
 mod serial;

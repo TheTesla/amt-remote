@@ -1,7 +1,7 @@
 //! Local web server for the user interface. Only reachable from this computer and only with the key.
 
 use crate::{
-    atapi::Drive,
+    atapi::{Bus, Drive},
     device::{Action, Boot, Device, Event, Hardware, Status},
     digest::random_hex,
     drives::{DriveState, Drives, Images, Start},
@@ -45,6 +45,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/", "text/html; charset=utf-8", include_bytes!("../../public/index.html")),
     ("/app.js", "text/javascript; charset=utf-8", include_bytes!("../../public/app.js")),
     ("/screen.js", "text/javascript; charset=utf-8", include_bytes!("../../public/screen.js")),
+    ("/layouts.js", "text/javascript; charset=utf-8", include_bytes!("../../public/layouts.js")),
     ("/rfb.js", "text/javascript; charset=utf-8", include_bytes!("../../public/rfb.js")),
     ("/style.css", "text/css; charset=utf-8", include_bytes!("../../public/style.css")),
     ("/icon.svg", "image/svg+xml", include_bytes!("../../public/icon.svg")),
@@ -71,6 +72,7 @@ type Shared = State<Arc<App>>;
 struct Session {
     target: Target,
     device: Device,
+    bus: Bus,
     drives: tokio::sync::Mutex<Option<Drives>>,
     stop: CancellationToken,
 }
@@ -297,7 +299,7 @@ async fn connect(State(app): Shared, body: Bytes) -> Result<Json<Connected>> {
         app.store.lock().unwrap().trust(&host.id, f)?;
     }
     let id = random_hex(16);
-    let session = Session { target, device, drives: tokio::sync::Mutex::default(), stop: CancellationToken::new() };
+    let session = Session { target, device, bus: status.bus(), drives: tokio::sync::Mutex::default(), stop: CancellationToken::new() };
     app.sessions.lock().unwrap().insert(id.clone(), Arc::new(session));
     Ok(Json(Connected { id, status }))
 }
@@ -316,7 +318,7 @@ impl Session {
         if let Some(images) = images
             && !self.stop.is_cancelled()
         {
-            *slot = Drives::open(&self.target, images).await.ok();
+            *slot = Drives::open(&self.target, images, self.bus).await.ok();
         }
         result
     }
@@ -428,7 +430,7 @@ async fn attach(State(app): Shared, Path(id): Path<String>, body: Bytes) -> Resu
     if let Some(old) = slot.take() {
         old.close().await;
     }
-    let new = Drives::open(&s.target, Images { cd: a.cd, floppy: a.floppy, start }).await?;
+    let new = Drives::open(&s.target, Images { cd: a.cd, floppy: a.floppy, start }, s.bus).await?;
     if s.stop.is_cancelled() {
         new.close().await;
         return Err(Error::new(Code::Gone, "Die Verbindung besteht nicht mehr. Bitte neu verbinden."));

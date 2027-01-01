@@ -11,11 +11,14 @@ import { startRedirection } from '../sim/redirection.js';
 import { DriveHost } from '../sim/drives.js';
 import { makeCertificate } from '../sim/certificate.js';
 import { startMemtestSite } from '../sim/memtest.js';
+import { readIso } from '../sim/iso.js';
+import { openFolder } from '../src/iso.js';
 
 const CD = 0xb0; const FLOPPY = 0xa0;
-async function setup(t, { tls, drive, chunk, pluginSource } = {}) {
+async function setup(t, { tls, drive, chunk, pluginSource, version } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conf-'));
   const web = await startWsman({ tls });
+  if (version) web.state.CIM_SoftwareIdentity.find((x) => x.InstanceID === 'AMT').VersionString = version;
   const redir = await startRedirection({ tls, chunk, onDrive: (r, s, sock) => { redir.host = new DriveHost(r, s, sock, drive); return redir.host.run(); } });
   const app = await startServer({ port: 0, file: path.join(dir, 'hosts.json'), pluginSource, ports: () => ({ web: web.port, redirection: redir.port }) });
   t.after(async () => { await app.close(); await web.close(); await redir.close(); fs.rmSync(dir, { recursive: true }); });
@@ -78,22 +81,69 @@ test('drives: errors are precise and not fatal', async (t) => {
   assert.deepEqual([...(await host.command(FLOPPY, cdb(0x25))).data], [0, 0, 0x0b, 0x3f, 0, 0, 2, 0]);
 });
 
-test('drives: answers all information commands like the reference', async (t) => {
-  const s = await setup(t);
-  await s.api('POST', `${s.at}/drives`, { cd: s.image('a.iso', 20480), floppy: s.image('f.img', 1474560) });
+// The drives appear over IDE up to AMT 10 and over USB from AMT 11 on, which changes some answers.
+for (const [version, usb] of [['9.1.1', false], ['10.0.55', false], ['11.8.50', true], ['16.1.25', true]]) for (const empty of [false, true]) test(`drives: AMT ${version} gets the answers of the reference${empty ? ' for an empty drive' : ''}`, async (t) => {
+  const s = await setup(t, { version });
+  const full = { cd: s.image('a.iso', 20480), floppy: s.image('f.img', 1474560) };
   const { atapi } = await import('../src/atapi.js');
   const len = (op, n, extra = {}) => { const c = cdb(op); c.writeUInt16BE(n, 7); for (const [i, v] of Object.entries(extra)) c[i] = v; return c; };
   const pages = [1, 3, 5, 8, 0x0b, 0x1a, 0x1d, 0x2a, 0x3f, 0x11].map((p) => len(0x5a, 200, { 2: p }));
   const all = [...pages, len(0x5a, 9, { 2: 0x3f }), len(0x43, 804), len(0x43, 804, { 1: 2 }), len(0x43, 12, { 2: 1 }), len(0x43, 20, { 2: 5 }), len(0x46, 512), len(0x46, 30, { 1: 2, 3: 3 }), len(0x46, 0),
-    len(0x23, 252), len(0x4a, 8, { 1: 1, 4: 0x10 }), len(0x4a, 8, { 1: 1 }), len(0x4a, 8), len(0x51, 34), cdb(0x1a, 0, 0x3f, 0, 192), cdb(0x1a), cdb(0x1b), cdb(0x1e), cdb(0xac), cdb(0x08, 0, 0, 1, 1)];
-  for (const [device, sectors] of [[CD, 10], [FLOPPY, 2880]]) for (const c of all) {
-    const want = atapi(device, c, sectors);
-    const got = await s.redir.host.command(device, c);
-    const label = `${device === CD ? 'CD' : 'FD'} ${c.toString('hex')}`;
-    if (want.kind === 'error') assert.deepEqual(got.sense, [want.sense, want.asc, want.asq], label);
-    else if (want.kind === 'data') assert.equal(got.data.toString('hex'), want.data.toString('hex'), label);
-    else assert.ok(got.ok, label);
+    len(0x23, 252), len(0x4a, 8, { 1: 1, 4: 0x10 }), len(0x4a, 8, { 1: 1 }), len(0x4a, 8), len(0x51, 34), len(0x52, 36), cdb(0), cdb(0x25), len(0x28, 1), cdb(0x1a, 0, 0x3f, 0, 192), cdb(0x1a), cdb(0x1b), cdb(0x1e), cdb(0xac), cdb(0x08, 0, 0, 1, 1)];
+  for (const [device, sectors, other] of [[CD, 10, 'floppy'], [FLOPPY, 2880, 'cd']]) {
+    await s.api('POST', `${s.at}/drives`, empty ? { [other]: full[other] } : full);
+    for (const c of all) {
+      const want = atapi(device, c, empty ? 0 : sectors, usb);
+      const got = await s.redir.host.command(device, c);
+      const label = `${device === CD ? 'CD' : 'FD'} ${c.toString('hex')}`;
+      if (want.kind === 'error') assert.deepEqual(got.sense, [want.sense, want.asc, want.asq], label);
+      else if (want.kind === 'data') assert.equal(got.data.toString('hex'), want.data.toString('hex'), label);
+      else assert.ok(got.ok, label);
+    }
   }
+});
+
+test('drives: a folder appears as CD with the same bytes in every implementation', async (t) => {
+  const s = await setup(t);
+  const dir = path.join(s.dir, 'Meine Treiber');
+  const files = { 'Lies mich.txt': 'Hallo', 'Netz/Größe übers Netz.inf': 'x'.repeat(5000), 'Netz/tief/a.b.c': 'y'.repeat(2048), 'leer.dat': '', 'a:b': '1', a_b: '2', 'a_b~1': '3', '😀.txt': '4', 'Zz 1.txt': '5', 'zz 2.txt': '6' };
+  for (let i = 0; i < 150; i++) files[`viele/Datei mit langem Namen ${i}.bin`] = `${i}`.repeat(i * 9);
+  for (const [name, content] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), content); fs.utimesSync(path.join(dir, name), 1e9, 1.7e9 + content.length); }
+  fs.symlinkSync('..', path.join(dir, 'kreis'));
+  fs.symlinkSync('leer.dat', path.join(dir, 'zeiger'));
+  const r = await s.api('POST', `${s.at}/drives`, { cd: dir });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.cd.name, 'Meine Treiber');
+  const reference = await openFolder(dir);
+  assert.equal(r.body.cd.size, reference.size);
+  const parts = [];
+  for (let at = 0; at < reference.size / 2048; at += 33) parts.push((await s.redir.host.command(CD, read10(at, Math.min(33, reference.size / 2048 - at)))).data);
+  const got = Buffer.concat(parts);
+  const { found } = readIso(got);
+  for (const [name, content] of Object.entries(files)) if (name !== 'a:b') assert.equal(found[name].toString(), content, name);
+  assert.equal(found['a_b~2'].toString(), '1');
+  const want = Buffer.alloc(reference.size);
+  await reference.read(want, 0);
+  const at = want.findIndex((x, i) => x !== got[i]);
+  assert.equal(at, -1, `Abweichung ab ${at}`);
+  fs.truncateSync(path.join(dir, 'Netz/Größe übers Netz.inf'), 10); // changed meanwhile: an error, not wrong data
+  const start = got.indexOf('x'.repeat(2048)) / 2048;
+  assert.deepEqual((await s.redir.host.command(CD, read10(start, 1))).sense, [3, 0x11, 0]);
+  assert.equal((await s.redir.host.command(CD, read10(16, 1))).ok, true);
+});
+
+test('drives: a folder that does not fit on a CD is refused with the reason', async (t) => {
+  const s = await setup(t);
+  const make = (name, f) => { const d = path.join(s.dir, name); fs.mkdirSync(d); f(d); return d; };
+  const big = make('gross', (d) => { fs.writeFileSync(path.join(d, 'film.bin'), ''); fs.truncateSync(path.join(d, 'film.bin'), 2 ** 32); });
+  const long = make('lang', (d) => fs.writeFileSync(path.join(d, 'n'.repeat(104)), ''));
+  const many = make('viele', (d) => { for (let i = 0; i <= 20000; i++) fs.writeFileSync(path.join(d, `${i}`), ''); });
+  for (const [cd, reason] of [[big, /film\.bin.*4 GB/], [long, /nnn.*103 Zeichen/], [many, /20\.000/]]) {
+    const r = await s.api('POST', `${s.at}/drives`, { cd });
+    assert.deepEqual([r.status, r.body.error.code], [400, 'IMAGE']);
+    assert.match(r.body.error.message, reason);
+  }
+  assert.match((await s.api('POST', `${s.at}/drives`, { floppy: many })).body.error.message, /keine Datei/);
 });
 
 test('drives: a reset drops unfinished reads, pings are answered', async (t) => {

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { openFolder } from './iso.js';
 import { openRedirection } from './redirection.js';
 import { atapi, CD, FLOPPY, SECTOR, MEDIUM_ERROR } from './atapi.js';
 import { AmtError } from './errors.js';
@@ -9,15 +10,17 @@ const MAX_CHUNK = 8192;
 const START = { now: 0x18, reboot: 0x08 };
 const u16 = (n) => [n & 255, n >> 8 & 255];
 
-/** Opens an image read-only. */
-export async function openImage(file, sector) {
+/** Opens an image read-only. For the CD drive it may also be a folder. */
+export async function openImage(file, device) {
   let handle;
   try {
-    handle = await fs.open(file, 'r');
-    const stat = await handle.stat();
-    if (!stat.isFile()) throw new AmtError('IMAGE', `„${file}“ ist keine Datei.`);
-    if (!stat.size) throw new AmtError('IMAGE', `„${file}“ ist leer.`);
-    return { handle, name: path.basename(file), size: stat.size, sectors: Math.ceil(stat.size / sector), bytesRead: 0 };
+    const stat = await fs.stat(file);
+    const folder = stat.isDirectory() && device === CD;
+    if (!folder && !stat.isFile()) throw new AmtError('IMAGE', `„${file}“ ist keine Datei.`);
+    if (!folder && !stat.size) throw new AmtError('IMAGE', `„${file}“ ist leer.`);
+    if (!folder) handle = await fs.open(file, 'r');
+    const source = folder ? await openFolder(file) : { name: path.basename(file), size: stat.size, read: (block, at) => handle.read(block, 0, block.length, at), close: () => handle.close() };
+    return { source, name: source.name, size: source.size, sectors: Math.ceil(source.size / SECTOR[device]), bytesRead: 0 };
   } catch (e) {
     await handle?.close();
     if (e instanceof AmtError) throw e;
@@ -28,10 +31,11 @@ export async function openImage(file, sector) {
 /** IDE redirection session. Events: close(Error|null). */
 class DriveSession extends EventEmitter {
   #socket; #images; #buf = Buffer.alloc(0); #in = 0; #out = 0; #chunk = MAX_CHUNK; #closed = false;
-  #work = Promise.resolve(); #epoch = 0; #opened; #start; #timer;
+  #work = Promise.resolve(); #epoch = 0; #opened; #start; #timer; #usb;
 
-  constructor(socket, images, start, keepAlive) {
+  constructor(socket, images, { start, usb, keepAlive }) {
     super();
+    this.#usb = usb;
     this.#socket = socket;
     this.#images = images;
     this.#start = START[start];
@@ -59,7 +63,7 @@ class DriveSession extends EventEmitter {
     this.#epoch++;
     this.#socket.end();
     setTimeout(() => this.#socket.destroy(), 500).unref();
-    this.#work.finally(() => Object.values(this.#images).forEach((i) => i?.handle.close().catch(() => {})));
+    this.#work.finally(() => Object.values(this.#images).forEach((i) => i?.source.close().catch(() => {})));
     this.#opened.reject(error ?? new AmtError('CLOSED', 'Laufwerke getrennt.'));
     this.emit('close', error);
   }
@@ -130,7 +134,7 @@ class DriveSession extends EventEmitter {
   async #command(device, cdb, dma, epoch) {
     if (epoch !== this.#epoch) return;
     const image = this.#images[device];
-    const reply = atapi(device, cdb, image?.sectors ?? 0);
+    const reply = atapi(device, cdb, image?.sectors ?? 0, this.#usb);
     if (reply.kind === 'good') return this.#status(device);
     if (reply.kind === 'error') return this.#status(device, reply);
     if (reply.kind === 'data') return this.#data(device, reply.data, true, dma);
@@ -140,7 +144,7 @@ class DriveSession extends EventEmitter {
     for (let at = reply.lba * sector; at < end;) {
       const block = Buffer.alloc(Math.min(this.#chunk, end - at)); // zero-filled, so a short last sector is padded
       try {
-        await image.handle.read(block, 0, block.length, at);
+        await image.source.read(block, at);
       } catch {
         if (epoch === this.#epoch) this.#status(device, MEDIUM_ERROR);
         return;
@@ -175,22 +179,25 @@ class DriveSession extends EventEmitter {
   }
 }
 
-/** Presents an ISO and/or floppy image to the PC. start: 'now' or 'reboot' (appears at the next start). */
-export async function openDrives(target, { cd, floppy, start = 'now' }) {
+/**
+ * Presents a CD (image or folder) and/or a floppy image to the PC. start: 'now' or 'reboot' (appears at the next start).
+ * usb: the PC sees the drives over USB instead of IDE, from AMT 11 on.
+ */
+export async function openDrives(target, { cd, floppy, start = 'now', usb = false }) {
   if (!cd && !floppy) throw new AmtError('IMAGE', 'Kein Image ausgewählt.');
   const images = {};
   try {
-    if (cd) images[CD] = await openImage(cd, SECTOR[CD]);
-    if (floppy) images[FLOPPY] = await openImage(floppy, SECTOR[FLOPPY]);
+    if (cd) images[CD] = await openImage(cd, CD);
+    if (floppy) images[FLOPPY] = await openImage(floppy, FLOPPY);
     const { socket, rest } = await openRedirection(target, 'IDER');
-    const session = new DriveSession(socket, images, start, target.keepAlive ?? 8000);
+    const session = new DriveSession(socket, images, { start, usb, keepAlive: target.keepAlive ?? 8000 });
     if (rest.length) session.feed(rest);
     socket.resume();
     const timer = setTimeout(() => session.close(new AmtError('TIMEOUT', 'Laufwerke: Das Gerät antwortet nicht.')), target.timeout ?? 15000);
     try { await session.opened; } finally { clearTimeout(timer); }
     return session;
   } catch (e) {
-    await Promise.allSettled(Object.values(images).map((i) => i.handle.close()));
+    await Promise.allSettled(Object.values(images).map((i) => i.source.close()));
     throw e;
   }
 }

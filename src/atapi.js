@@ -50,8 +50,14 @@ const FEATURES = [
 
 const msf = (lba) => { const f = lba + 150; return [0, Math.min(255, Math.floor(f / 4500)), Math.floor(f / 75) % 60, f % 75]; };
 
-/** sectors is the medium size in sectors, 0 when the drive is empty. */
-export function atapi(device, cdb, sectors) {
+const DISC = [0, 0x20, 0x0e, 1, 1, 1, 1, ...zeros(27)]; // finished disc with one session and one track
+
+/**
+ * sectors is the medium size in sectors, 0 when the drive is empty. usb: the PC sees the drives over USB (from AMT 11).
+ * An error in place of requested data then makes it reset the drive over and over, so such requests get an answer
+ * (finding of OpenLAMT, Apache-2.0).
+ */
+export function atapi(device, cdb, sectors, usb = false) {
   const isCd = device === CD;
   const limit = cdb.readUInt16BE(7);
   const read = (lba, count) => (lba + count > sectors ? OUT_OF_RANGE : count ? { kind: 'read', lba, count } : good);
@@ -59,12 +65,19 @@ export function atapi(device, cdb, sectors) {
   switch (cdb[0]) {
     case 0x1b: return good; // start/stop
     case 0x4a: { // event status: medium present or not, nothing changed
-      if (!(cdb[1] & 1)) return BAD_FIELD;
+      if (!(cdb[1] & 1)) return usb ? good : BAD_FIELD;
       if (!(cdb[4] & 0x10)) return data([0, 2, 0x80, 0x10], limit);
       return data([0, 6, 0x04, 0x10, 0, sectors ? 2 : 0, 0, 0], limit);
     }
   }
-  if (!sectors) return NO_MEDIUM;
+  if (!sectors) {
+    if (!usb) return NO_MEDIUM;
+    switch (cdb[0]) {
+      case 0x00: case 0x08: case 0x28: case 0xa8: case 0x1a: case 0x43: case 0x51: case 0x52: return good;
+      case 0x25: return data([0, 0, 0, 0, ...be32(SECTOR[device])]);
+      case 0x23: return data([0, 0, 0, 8, 0, 0, 0, 0, 0x03, ...be32(SECTOR[device]).slice(1)], limit);
+    }
+  }
 
   switch (cdb[0]) {
     case 0x00: return good; // test unit ready
@@ -75,7 +88,7 @@ export function atapi(device, cdb, sectors) {
     case 0x0a: case 0x2a: case 0x2e: case 0xaa: return WRITE_PROTECTED;
     case 0x25: return data([...be32(sectors - 1), ...be32(SECTOR[device])]);
     case 0x1a: // mode sense (6)
-      return cdb[2] === 0x3f && cdb[3] === 0 ? data([0, isCd ? 0x05 : 0x00, 0x80, 0], cdb[4]) : BAD_FIELD;
+      return cdb[2] === 0x3f && cdb[3] === 0 ? data([0, isCd ? 0x05 : 0x00, 0x80, 0], cdb[4]) : usb ? good : BAD_FIELD;
     case 0x5a: { // mode sense (10)
       const { type, pages } = isCd ? CDROM : sectors <= 2880 ? FLOPPY_1440 : LS120;
       const page = cdb[2] & 0x3f;
@@ -86,7 +99,7 @@ export function atapi(device, cdb, sectors) {
     case 0x23: // format capacities
       return data([0, 0, 0, 8, ...be32(sectors), 0x02, ...be32(SECTOR[device]).slice(1)], limit);
     case 0x43: { // table of contents: one data track
-      if (!isCd) return BAD_COMMAND;
+      if (!isCd) return usb ? good : BAD_COMMAND;
       const format = cdb[2] & 0x0f || cdb[9] >> 6;
       const address = cdb[1] & 2 ? msf : be32;
       if (format === 0) return data([0, 18, 1, 1, 0, 0x14, 1, 0, ...address(0), 0, 0x14, 0xaa, 0, ...address(sectors)], limit);
@@ -94,13 +107,16 @@ export function atapi(device, cdb, sectors) {
       return BAD_FIELD;
     }
     case 0x46: { // get configuration
-      if (!isCd) return BAD_COMMAND;
+      if (!isCd) return usb ? good : BAD_COMMAND;
       const first = cdb.readUInt16BE(2);
       const only = (cdb[1] & 3) === 2;
       const list = FEATURES.filter(([n]) => (only ? n === first : n >= first))
         .flatMap(([n, flags, payload]) => [n >> 8, n & 255, flags, payload.length, ...payload]);
       return data([...be32(list.length + 4), 0, 0, 0, 0x08, ...list], limit);
     }
+    case 0x51: return usb && isCd ? data(DISC, limit) : BAD_COMMAND;
+    case 0x52: // the only track: number, session, data, size, last address
+      return usb && isCd ? data([0, 0x22, 1, 1, 0, 0x04, 0x01, ...zeros(17), ...be32(sectors), ...be32(sectors - 1), ...zeros(4)], limit) : BAD_COMMAND;
     case 0xac: return data([0, 0, 0, 4, 0x02, 0, 0, 0]); // performance
     default: return BAD_COMMAND;
   }

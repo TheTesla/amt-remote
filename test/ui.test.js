@@ -97,6 +97,40 @@ test('the page controls a PC from adding it to quitting', { skip: !browser && 'k
       for (let n = 1; n <= 12; n++) assert.deepEqual(seen.filter((e) => e[1] === F(n)).map((e) => e[2]), [1, 0], `F${n}`);
     }
   });
+  await t.test('types a text with the keyboard layout of the PC', async () => {
+    const from = keys().length;
+    await p.click('#type-text');
+    await p.selectOption('dialog select', 'us');
+    await p.fill('dialog textarea', 'zß');
+    await p.click('dialog .primary');
+    await visible('dialog .error');
+    assert.match(await p.textContent('dialog .error'), /ß/);
+    assert.equal(keys().length, from);
+    await p.selectOption('dialog select', 'de');
+    await p.fill('dialog textarea', 'zB@\n');
+    await p.click('dialog .primary');
+    await closed();
+    await p.waitForFunction(() => document.querySelector('#notice').hidden);
+    await p.waitForTimeout(200);
+    const [shift, altGr, enter] = [0xffe1, 0xffea, 0xff0d];
+    assert.deepEqual(keys().slice(from).map((e) => e.slice(1)), [[0x79, 1], [0x79, 0], [shift, 1], [0x42, 1], [0x42, 0], [shift, 0], [altGr, 1], [0x71, 1], [0x71, 0], [altGr, 0], [enter, 1], [enter, 0]]);
+  });
+  await t.test('a key pressed in the picture stops the typing', async () => {
+    await p.click('#type-text');
+    assert.equal(await p.inputValue('dialog select'), 'de');
+    assert.equal(await p.inputValue('dialog textarea'), '');
+    await p.fill('dialog textarea', 'x'.repeat(500));
+    await p.click('dialog .primary');
+    await closed();
+    await p.waitForFunction(() => /von 500/.test(document.querySelector('#notice-text').textContent));
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(300);
+    const until = keys().length;
+    assert.ok(keys().filter((e) => e[1] === 0x78 && e[2]).length < 400);
+    assert.equal(keys().filter((e) => e[1] === 0x78).at(-1)[2], 0);
+    await p.waitForTimeout(400);
+    assert.equal(keys().length, until);
+  });
   await t.test('after a restart keys reach the PC without a click into the picture', async () => {
     await p.click('#reset');
     await confirm();
@@ -167,6 +201,18 @@ test('the page controls a PC from adding it to quitting', { skip: !browser && 'k
     const c = Buffer.alloc(12); c[0] = 0x28; c.writeUInt16BE(500, 7);
     assert.equal((await redirection.host.command(0xb0, c)).data.length, 1024000);
     await p.waitForFunction(() => document.querySelector('[data-drive=cd] span').textContent.includes('(1 MB'));
+  });
+  await t.test('a folder is attached as CD, but not as floppy', async () => {
+    await p.click('[data-drive=floppy] button');
+    await p.waitForSelector('.files button:has-text("test.iso")');
+    assert.equal(await p.locator('dialog button:has-text("Diesen Ordner")').count(), 0);
+    await p.keyboard.press('Escape');
+    await closed();
+    await p.click('[data-drive=cd] button');
+    await p.click('dialog button:has-text("Diesen Ordner als CD einbinden")');
+    await p.waitForFunction((n) => document.querySelector('[data-drive=cd] span').textContent.startsWith(n), path.basename(images));
+    const c = Buffer.alloc(12); c[0] = 0x28; c.writeUInt32BE(16, 2); c.writeUInt16BE(1, 7);
+    assert.equal((await redirection.host.command(0xb0, c)).data.toString('latin1', 1, 6), 'CD001');
   });
   await t.test('the console takes input', async () => {
     await p.click('[data-tab=console]');

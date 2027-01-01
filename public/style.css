@@ -12,14 +12,14 @@ html, body { height: 100%; margin: 0; }
 body { display: grid; grid-template-columns: 15rem 1fr; background: var(--bg); color: var(--text); font: 0.9375rem/1.45 system-ui, sans-serif; }
 h1 { font-size: 1rem; margin: 0 0 1rem; }
 h2 { font-size: 1.125rem; margin: 0; }
-button, select, input { font: inherit; color: inherit; }
+button, select, input, textarea { font: inherit; color: inherit; }
 button { padding: 0.35rem 0.75rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button.quiet { background: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-select, input:not([type=checkbox]) { padding: 0.35rem 0.5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+select, textarea, input:not([type=checkbox]) { padding: 0.35rem 0.5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 
 aside { padding: 1rem; border-right: 1px solid var(--line); overflow: auto; }
 #hosts { list-style: none; margin: 0 0 1rem; padding: 0; }
@@ -32,7 +32,7 @@ aside { padding: 1rem; border-right: 1px solid var(--line); overflow: auto; }
 
 .plugin { display: grid; gap: 0.5rem; }
 .plugin h3, .plugin p { margin: 0; font-size: 1rem; }
-.plugin .row { display: flex; gap: 0.5rem; }
+.row { display: flex; gap: 0.5rem; }
 
 #plugins { display: block; margin-top: 0.5rem; }
 .about { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; margin: 2rem 0 0; }
@@ -82,6 +82,8 @@ dialog { width: min(30rem, calc(100vw - 2rem)); border: 1px solid var(--line); b
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 dialog h2 { margin-bottom: 0.75rem; }
 dialog .field { display: grid; gap: 0.25rem; margin-bottom: 0.75rem; }
+dialog textarea { resize: vertical; }
+.files + .row { margin-top: 0.75rem; }
 dialog .hint { color: var(--muted); font-size: 0.875rem; }
 dialog .error { color: var(--danger); }
 dialog code { overflow-wrap: anywhere; font-size: 0.8125rem; }

@@ -4,7 +4,7 @@ const COMBOS = { cad: ['ControlLeft', 'AltLeft', 'Delete'], win: ['MetaLeft'], a
 
 /** Live picture on a canvas, plus mouse and keyboard. */
 export class ScreenView {
-  #canvas; #ctx; #ws = null; #rfb = null; #pressed = new Map(); #buttons = 0; #move = null; #wheel = 0; #on;
+  #canvas; #ctx; #ws = null; #rfb = null; #pressed = new Map(); #buttons = 0; #move = null; #wheel = 0; #on; #typing = null;
 
   /** Callbacks: onState('connecting' | 'live' | 'closed', message), onSize(w, h) */
   constructor(canvas, callbacks) {
@@ -69,6 +69,24 @@ export class ScreenView {
     await new Promise((r) => { setTimeout(r, 120); });
     if (rfb === this.#rfb) keys.reverse().forEach((k) => rfb?.key(k, false));
   }
+
+  /** Types the keys from strokes(). progress(n) reports each one. Resolves to false when stopped or disconnected. */
+  async type(keys, progress) {
+    const rfb = this.#rfb;
+    const run = this.#typing = {};
+    const pause = () => new Promise((r) => { setTimeout(r, 20); });
+    for (const [i, { code, hold }] of keys.entries()) {
+      if (!rfb || rfb !== this.#rfb || this.#typing !== run) return false;
+      const all = [...hold.map((h) => keysymFor({ code: h })), keysymFor({ code, shiftKey: hold.includes('ShiftLeft') })];
+      all.forEach((k) => rfb.key(k, true));
+      await pause();
+      all.reverse().forEach((k) => rfb.key(k, false));
+      await pause();
+      progress(i + 1);
+    }
+    return true;
+  }
+  stopTyping() { this.#typing = null; }
 
   /** Otherwise a key held while switching windows would stay pressed on the PC. */
   releaseKeys() {
