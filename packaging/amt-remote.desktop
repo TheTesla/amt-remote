@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AMT-Fernsteuerung
+Name[en]=AMT Remote Control
+Comment=PCs mit Intel AMT fernsteuern: Bildschirm, Konsole, Laufwerke, Strom
+Comment[en]=Control PCs with Intel AMT: screen, console, drives, power
+Exec=amt-remote --open
+Icon=amt-remote
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=Intel;AMT;vPro;KVM;

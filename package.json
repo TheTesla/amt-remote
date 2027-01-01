@@ -1,0 +1,28 @@
+{
+  "name": "amt-remote",
+  "version": "0.1.0",
+  "description": "Fernsteuerung für PCs mit Intel AMT (optimiert für Haswell / AMT 9.x): Bildschirm, Laufwerke, Konsole, Strom",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "bin": {
+    "intlremote": "bin/intlremote.js"
+  },
+  "scripts": {
+    "start": "node bin/intlremote.js",
+    "demo": "node sim/demo.js",
+    "test": "node --test --test-timeout=30000 test/*.test.js",
+    "demo:rust": "cargo build --manifest-path rust/Cargo.toml && BACKEND=rust node sim/demo.js",
+    "test:rust": "cargo test --manifest-path rust/Cargo.toml && cargo build --manifest-path rust/Cargo.toml && BACKEND=rust node --test --test-timeout=30000 test/server.test.js test/conformance.test.js test/open.test.js test/ui.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@xterm/xterm": "^6.0.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

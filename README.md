@@ -1,0 +1,105 @@
+# AMT-Fernsteuerung
+
+[![CI](https://github.com/TheTesla/amt-remote/actions/workflows/ci.yml/badge.svg)](https://github.com/TheTesla/amt-remote/actions/workflows/ci.yml)
+
+Steuert PCs mit Intel AMT aus dem Browser, auch wenn kein Betriebssystem läuft. Zugeschnitten auf die Haswell-Generation (AMT 9.x).
+
+- **Bildschirm:** Livebild mit Maus und Tastatur, Vollbild, Zustimmungscode
+- **Konsole:** serielle Konsole (Serial over LAN)
+- **Laufwerke:** ISO- und Disketten-Images durchreichen (nur lesbar) und davon starten
+- **Strom:** einschalten, ausschalten, neu starten, ins BIOS starten
+- **Info:** Hardware und Ereignisprotokoll
+
+## Starten
+
+Das AppImage von der [Release-Seite](https://github.com/TheTesla/amt-remote/releases/latest) laden, ausführbar machen und starten. Es läuft auf jedem Linux mit x86_64 und öffnet die Oberfläche im Browser:
+
+    chmod +x AMT-Fernsteuerung-*.AppImage
+    ./AMT-Fernsteuerung-*.AppImage
+
+Beenden mit „Programm beenden“ in der Oberfläche oder Strg+C im Terminal. `--help` zeigt alle Optionen.
+
+## Selbst bauen
+
+Das Programm ist in Rust geschrieben und braucht zum Bauen die Entwicklungsdateien von OpenSSL 3:
+
+    cargo run --release --manifest-path rust/Cargo.toml
+
+`packaging/appimage.sh` baut das AppImage mit eingebautem OpenSSL.
+
+Daneben gibt es eine gleichwertige Node.js-Fassung, gegen die dieselben Tests laufen: `npm install`, dann `npm start`. `npm run demo` startet sie mit einem simulierten PC zum Ausprobieren. Beide nutzen dieselbe PC-Liste und standardmäßig Port 3650.
+
+## Geprüft am echten PC
+
+Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung am 1. Januar 2027:
+
+- **Bildschirm:** Livebild vom BIOS bis zur Anmeldung des Betriebssystems, Maus, Tastatur, Wechsel der Auflösung, weniger Farben
+- **Konsole:** BIOS-Ausgabe, GRUB, Anmeldung und Arbeiten unter Linux
+- **Laufwerke:** Linux vom Image gestartet, ganzes Image gelesen (36 MB in 35 s), SHA-256 stimmt
+- **Strom:** einschalten, ausschalten, neu starten, ins BIOS-Menü starten
+
+**Einschränkung:** Das BIOS dieses Boards startet nicht direkt vom durchgereichten Image, es bietet das Laufwerk gar nicht erst an. Über GRUB geht es trotzdem, etwa für Memtest86+ (`c` drücken; `hd0` ist nach `pata` nicht mehr erreichbar, deshalb alle Module vorher laden):
+
+    insmod ls
+    insmod iso9660
+    insmod linux
+    insmod boot
+    insmod pata
+    linux (ata1)/memtest.bin
+    boot
+
+**Linux-Konsole auf diesem Board:** Die AMT-Schnittstelle ist `ttyS4`, ihre Interrupts kommen aber nicht an. Ohne Gegenmaßnahme bleibt die Ausgabe nach 16 Zeichen stehen, und mit `console=ttyS4` als letztem Kernelparameter hängt der Start. Abhilfe ist `setserial /dev/ttyS4 irq 0` vor der Anmeldung. Für NixOS etwa so (an NixOS selbst noch nicht ausprobiert):
+
+    systemd.services."serial-getty@ttyS4" = {
+      overrideStrategy = "asDropin";
+      wantedBy = [ "getty.target" ];
+      serviceConfig.ExecStartPre = "${pkgs.setserial}/bin/setserial /dev/ttyS4 irq 0";
+    };
+
+## Hinweise zu AMT 9
+
+- Solange der Bildschirm übertragen wird, lehnt AMT das Ausschalten ab. Die Oberfläche beendet ihr eigenes Bild deshalb vorher; ein zweites offenes Fenster muss man selbst schließen.
+- Für einen Server ohne Person davor lässt sich der Zustimmungscode unter „Info“ abschalten. Danach schützt nur noch das AMT-Passwort den Bildschirm.
+- Ist beim Start kein Monitor an der Intel-Grafik angeschlossen, kann das Bild schwarz bleiben.
+- Antwortet AMT gar nicht mehr, hilft es, den PC 30 Sekunden ganz vom Strom zu trennen.
+
+## Voraussetzungen am PC
+
+- AMT ist im BIOS-Menü (MEBx, meist Strg+P beim Start) eingerichtet, ein Passwort ist gesetzt.
+- Für den Bildschirm: volles vPro, die Intel-Grafik ist aktiv und ein Monitor angeschlossen.
+- Erreichbare Ports: 16992 und 16994, mit TLS 16993 und 16995.
+
+## Sicherheit
+
+- Das Programm ist nur von diesem Rechner aus erreichbar, und nur mit dem Link, den es beim Start anzeigt oder im Browser öffnet.
+- AMT-Passwörter bleiben im Arbeitsspeicher, bis die Verbindung getrennt wird. Die PC-Liste liegt in `~/.config/intlremote/hosts.json`.
+- Ohne TLS lassen sich Bild und Eingaben im Netz mitlesen. AMT 9 kann mit TLS nur alte Verfahren; das Programm merkt sich deshalb das Zertifikat und warnt bei Änderungen.
+
+## Aufbau
+
+| Datei | Aufgabe |
+|---|---|
+| `src/transport.js`, `src/digest.js` | Verbindung, altes TLS, Anmeldung |
+| `src/wsman.js`, `src/xml.js`, `src/device.js` | Verwaltung: Status, Strom, Zustimmung, Hardware |
+| `src/redirection.js` | Öffnet die Kanäle auf Port 16994/16995 |
+| `src/serial.js`, `src/drives.js`, `src/atapi.js` | Konsole und Laufwerke |
+| `src/server.js`, `src/store.js` | Lokaler Server und PC-Liste |
+| `public/` | Oberfläche; `rfb.js` dekodiert das Bild |
+| `packaging/` | AppImage und Lizenztexte |
+| `sim/` | Nachgebauter AMT-PC für Tests und Vorführung |
+
+Die Module in `rust/src/` heißen wie ihre Gegenstücke in `src/`.
+
+## Tests und Veröffentlichung
+
+`npm test` prüft die Node.js-Fassung, `npm run test:rust` die Rust-Fassung. Beide teilen sich die meisten Tests. Der Oberflächentest braucht Chrome (oder `CHROME_PATH`), sonst wird er übersprungen.
+
+Jeder Push läuft durch die CI. Ein Tag wie `v0.1.0`, passend zur Version in `rust/Cargo.toml`, veröffentlicht das AppImage samt Prüfsumme.
+
+## Lizenz
+
+[GNU Affero General Public License, Version 3](LICENSE) (AGPL-3.0-only). Die Lizenzen der enthaltenen Bibliotheken liegen dem AppImage bei.
+
+Protokolldetails und die Laufwerks-Kennseiten in `src/atapi.js` und `rust/src/atapi.rs` stammen aus [MeshCommander/MeshCentral](https://github.com/Ylianst/MeshCentral) (Ylian Saint-Hilaire, Intel) unter der [Apache-Lizenz 2.0](LICENSES/Apache-2.0.txt).
+
+Intel, Intel AMT und vPro sind Marken der Intel Corporation. Dieses Projekt steht in keiner Verbindung zu Intel.

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMT-Fernsteuerung</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<aside>
+  <h1>AMT-Fernsteuerung</h1>
+  <ul id="hosts" aria-label="PCs"></ul>
+  <button id="add-host" class="quiet">PC hinzufügen</button>
+  <p class="about"><button id="quit" class="quiet">Programm beenden</button><a href="https://github.com/TheTesla/amt-remote" target="_blank" rel="noopener">Quelltext (AGPL v3)</a></p>
+</aside>
+
+<main>
+  <section id="welcome">
+    <h2>Kein PC verbunden</h2>
+    <p>Wähle links einen PC aus oder füge einen hinzu. Intel AMT muss auf dem PC im BIOS-Menü (MEBx, meist Strg+P beim Start) eingerichtet sein.</p>
+  </section>
+
+  <section id="device" hidden>
+    <header>
+      <div class="title"><h2 id="name"></h2><span id="power-state"></span></div>
+      <nav role="tablist">
+        <button role="tab" data-tab="screen">Bildschirm</button>
+        <button role="tab" data-tab="console">Konsole</button>
+        <button role="tab" data-tab="info">Info</button>
+      </nav>
+      <div class="actions">
+        <label>Nächster Start
+          <select id="boot">
+            <option value="normal">normal</option>
+            <option value="bios">ins BIOS</option>
+            <option value="cd">von CD-Image</option>
+            <option value="floppy">von Disketten-Image</option>
+          </select>
+        </label>
+        <button id="on">Einschalten</button>
+        <button id="reset">Neu starten</button>
+        <button id="off">Ausschalten</button>
+        <button id="disconnect" class="quiet">Trennen</button>
+      </div>
+    </header>
+
+    <div id="notice" role="status" hidden><span id="notice-text"></span><button id="notice-action" hidden></button></div>
+
+    <div class="panel" data-panel="screen">
+      <div id="stage">
+        <canvas id="screen" tabindex="0" width="1024" height="768" aria-label="Bildschirm des PCs" hidden></canvas>
+        <div id="stage-message"><p></p><button hidden></button></div>
+      </div>
+      <div class="tools">
+        <button data-keys="cad">Strg+Alt+Entf</button>
+        <button data-keys="win">Windows-Taste</button>
+        <button data-keys="altf4">Alt+F4</button>
+        <button id="fullscreen">Vollbild</button>
+        <label><input type="checkbox" id="low-colour"> Weniger Farben (schneller)</label>
+        <span id="screen-info"></span>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="console" hidden>
+      <div id="terminal"></div>
+      <div class="tools"><span id="console-info"></span><button id="console-connect">Neu verbinden</button></div>
+    </div>
+
+    <div class="panel" data-panel="info" hidden><div id="info"></div></div>
+
+    <footer>
+      <div class="drive" data-drive="cd"><strong>CD</strong><span></span><button>Image wählen</button></div>
+      <div class="drive" data-drive="floppy"><strong>Diskette</strong><span></span><button>Image wählen</button></div>
+      <label><input type="checkbox" id="at-reboot"> Erst beim nächsten Start einbinden</label>
+      <button id="detach" hidden>Images trennen</button>
+    </footer>
+  </section>
+</main>
+
+<dialog id="dialog"><form method="dialog"><h2></h2><div class="content"></div><p class="error" role="alert" hidden></p><div class="buttons"><button type="button" value="cancel" class="quiet">Abbrechen</button><button value="ok" class="primary"></button></div></form></dialog>
+</body>
+</html>
