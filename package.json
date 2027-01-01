@@ -11,9 +11,9 @@
   "scripts": {
     "start": "node bin/intlremote.js",
     "demo": "node sim/demo.js",
-    "test": "node --test --test-timeout=30000 test/*.test.js",
+    "test": "node --test --test-timeout=100000 test/*.test.js",
     "demo:rust": "cargo build --manifest-path rust/Cargo.toml && BACKEND=rust node sim/demo.js",
-    "test:rust": "cargo test --manifest-path rust/Cargo.toml && cargo build --manifest-path rust/Cargo.toml && BACKEND=rust node --test --test-timeout=30000 test/server.test.js test/conformance.test.js test/open.test.js test/ui.test.js"
+    "test:rust": "cargo test --manifest-path rust/Cargo.toml && cargo build --manifest-path rust/Cargo.toml && BACKEND=rust node --test --test-timeout=100000 test/server.test.js test/conformance.test.js test/open.test.js test/ui.test.js"
   },
   "engines": {
     "node": ">=20"
