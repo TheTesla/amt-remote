@@ -13,18 +13,20 @@ import { WsmanClient } from './wsman.js';
 import { openRedirection } from './redirection.js';
 import { openSerial } from './serial.js';
 import { openDrives } from './drives.js';
+import { Plugins } from './plugins.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const VENDOR = { '/vendor/xterm.mjs': 'node_modules/@xterm/xterm/lib/xterm.mjs', '/vendor/xterm.css': 'node_modules/@xterm/xterm/css/xterm.css' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const IMAGE = /\.(iso|img|ima|flp|vfd)$/i;
-const STATUS = { INPUT: 400, IMAGE: 400, GONE: 404, CERT_UNKNOWN: 409, CERT_CHANGED: 409 };
+const STATUS = { INPUT: 400, IMAGE: 400, GONE: 404, ROUTE: 404, CERT_UNKNOWN: 409, CERT_CHANGED: 409 };
 const MAX_UNSENT = 2 ** 21;
 
 /** Starts the local server. Only reachable from this computer and only with the key in the returned url. */
-export async function startServer({ port = 3650, file, ports = (h) => (h.tls ? { web: 16993, redirection: 16995 } : { web: 16992, redirection: 16994 }) }) {
+export async function startServer({ port = 3650, file, pluginSource, ports = (h) => (h.tls ? { web: 16993, redirection: 16995 } : { web: 16992, redirection: 16994 }) }) {
   const store = await HostStore.open(file);
+  const plugins = new Plugins(path.join(path.dirname(file), 'plugins'), pluginSource);
   const sessions = new Map();
   const key = crypto.randomBytes(24).toString('base64url');
   const address = '127.0.0.1';
@@ -112,6 +114,9 @@ export async function startServer({ port = 3650, file, ports = (h) => (h.tls ? {
     ['POST', /^\/hosts$/, async (_m, body) => { const { fingerprint, ...h } = await store.add(body); return h; }],
     ['DELETE', /^\/hosts\/([\w-]+)$/, async ([id]) => { await store.remove(id); return {}; }],
     ['POST', /^\/quit$/, () => { setTimeout(close, 100); return {}; }], // after the answer
+    ['GET', /^\/plugins$/, () => plugins.list()],
+    ['POST', /^\/plugins\/([\w-]+)$/, ([id]) => plugins.install(id)],
+    ['DELETE', /^\/plugins\/([\w-]+)$/, ([id]) => plugins.uninstall(id)],
     ['GET', /^\/files$/, (_m, _b, query) => listFiles(query.get('dir'))],
     ['POST', /^\/sessions$/, (_m, body) => connect(body)],
     ['GET', /^\/sessions\/([\w-]+)$/, async ([id]) => ({ id, status: await session(id).device.status() })],

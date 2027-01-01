@@ -61,11 +61,13 @@ export class ScreenView {
     ws?.close();
   }
 
-  sendCombo(name) {
-    const keys = COMBOS[name].map((code) => keysymFor({ code }));
-    keys.forEach((k) => this.#rfb?.key(k, true));
-    keys.reverse().forEach((k) => this.#rfb?.key(k, false));
-    this.#canvas.focus();
+  /** Presses a combination, or a single key by its code, like a finger: a BIOS can miss a key that is released at once. */
+  async press(name) {
+    const rfb = this.#rfb;
+    const keys = (COMBOS[name] ?? [name]).map((code) => keysymFor({ code }));
+    keys.forEach((k) => rfb?.key(k, true));
+    await new Promise((r) => { setTimeout(r, 120); });
+    if (rfb === this.#rfb) keys.reverse().forEach((k) => rfb?.key(k, false));
   }
 
   /** Otherwise a key held while switching windows would stay pressed on the PC. */

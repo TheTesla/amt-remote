@@ -6,12 +6,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { startMemtestSite } from '../sim/memtest.js';
 
 const executablePath = process.env.CHROME_PATH;
 const browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' }).catch((e) => { if (process.env.CI) throw e; });
 
 test('the page controls a PC from adding it to quitting', { skip: !browser && 'kein Chrome gefunden', timeout: 90000 }, async (t) => {
   process.env.PORT = '0';
+  const site = await startMemtestSite({ '9.20': Buffer.alloc(2048 * 30, 3) });
+  process.env.PLUGIN_SOURCE = site.url;
   const { app, web, redirection } = await import('../sim/demo.js');
   const images = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-'));
   fs.writeFileSync(path.join(images, 'test.iso'), Buffer.alloc(2048 * 1000, 7));
@@ -19,11 +22,14 @@ test('the page controls a PC from adding it to quitting', { skip: !browser && 'k
   p.setDefaultTimeout(8000);
   const broken = [];
   p.on('pageerror', (e) => broken.push(e.message));
-  t.after(async () => { await browser.close(); fs.rmSync(images, { recursive: true }); setTimeout(() => process.exit(), 200).unref(); });
+  t.after(async () => { await browser.close(); await site.close(); fs.rmSync(images, { recursive: true }); setTimeout(() => process.exit(), 200).unref(); });
   const visible = (s) => p.waitForSelector(`${s}:not([hidden])`);
   const closed = () => p.waitForFunction(() => !document.querySelector('dialog').open);
   const power = (s) => p.waitForFunction((x) => document.querySelector('#power-state').textContent === x, s);
   const keys = () => redirection.input.filter((e) => e[0] === 'key');
+  const confirm = async () => { await p.waitForSelector('dialog[open]'); await p.click('dialog .primary'); await closed(); };
+  const F = (n) => 0xffbd + n;
+  const bootSettings = () => web.calls.filter((x) => x[1] === 'Put').at(-1)[2];
 
   await t.test('Enter confirms when adding a PC', async () => {
     await p.goto(app.url);
@@ -80,6 +86,71 @@ test('the page controls a PC from adding it to quitting', { skip: !browser && 'k
     assert.ok([0x61, 0x7a, 0x31].every((k) => keys().some((e) => e[1] === k)));
     const pixel = await p.evaluate(() => [...document.querySelector('#screen').getContext('2d').getImageData(100, 300, 1, 1).data]);
     assert.ok(pixel[1] > 20, `Bildpunkt ${pixel}`);
+  });
+  await t.test('all function keys reach the PC, from the keyboard and from the buttons', async () => {
+    await p.focus('#screen');
+    for (const press of [(n) => p.keyboard.press(`F${n}`), (n) => p.click(`[data-fkey="F${n}"]`)]) {
+      const from = keys().length;
+      for (let n = 1; n <= 12; n++) await press(n);
+      await p.waitForTimeout(400);
+      const seen = keys().slice(from);
+      for (let n = 1; n <= 12; n++) assert.deepEqual(seen.filter((e) => e[1] === F(n)).map((e) => e[2]), [1, 0], `F${n}`);
+    }
+  });
+  await t.test('after a restart keys reach the PC without a click into the picture', async () => {
+    await p.click('#reset');
+    await confirm();
+    await p.waitForTimeout(300);
+    const from = keys().length;
+    await p.keyboard.press('F7');
+    await p.waitForTimeout(200);
+    assert.deepEqual(keys().slice(from).map((e) => e.slice(1)), [[F(7), 1], [F(7), 0]]);
+  });
+  await t.test('opens the boot menu by pressing its key until a key is pressed here', async () => {
+    const pressed = () => keys().filter((e) => e[1] === F(7) && e[2]).length;
+    await p.selectOption('#boot', 'menu');
+    await p.selectOption('#menu-key', 'F7');
+    const from = pressed();
+    await p.click('#reset');
+    await confirm();
+    await p.waitForTimeout(2500);
+    assert.ok(pressed() - from >= 3, `${pressed() - from} mal gedrückt`);
+    assert.equal(bootSettings().UseIDER, 'false');
+    await p.keyboard.press('ArrowDown');
+    await p.waitForTimeout(300);
+    const until = pressed();
+    await p.waitForTimeout(1200);
+    assert.equal(pressed(), until);
+    await p.selectOption('#boot', 'menu');
+    assert.equal(await p.inputValue('#menu-key'), 'F7');
+    await p.selectOption('#boot', 'normal');
+  });
+  await t.test('installs Memtest86+ in the plugin menu and starts from its image', async () => {
+    assert.equal(await p.locator('#boot option:has-text("Memtest86+")').count(), 0);
+    await p.click('#plugins');
+    await p.click('dialog button:has-text("Installieren")');
+    await p.waitForSelector('dialog :text("Version 9.20")');
+    await p.keyboard.press('Escape');
+    await closed();
+    await p.selectOption('#boot', { label: 'Memtest86+ 9.20' });
+    await p.click('#reset');
+    await confirm();
+    await p.waitForFunction(() => document.querySelector('[data-drive=cd] span').textContent.includes('memtest86plus-9.20.iso'));
+    await p.waitForTimeout(300);
+    assert.deepEqual([bootSettings().UseIDER, bootSettings().IDERBootDevice], ['true', '1']);
+  });
+  await t.test('says so when the PC does not read the image it should start from', async () => {
+    await p.evaluate(() => { const now = Date.now; window.realNow = now; Date.now = () => now() + 120000; });
+    await p.waitForFunction(() => document.querySelector('#notice-text').textContent.includes('nicht gelesen'));
+    await p.evaluate(() => { Date.now = window.realNow; });
+  });
+  await t.test('removes the plugin', async () => {
+    await p.click('#plugins');
+    await p.click('dialog button:has-text("Entfernen")');
+    await p.waitForSelector('dialog button:has-text("Installieren")');
+    await p.keyboard.press('Escape');
+    await closed();
+    assert.equal(await p.locator('#boot option:has-text("Memtest86+")').count(), 0);
   });
   await t.test('a held key is released when the page loses the focus', async () => {
     await p.keyboard.down('a');
@@ -139,7 +210,8 @@ test('the page controls a PC from adding it to quitting', { skip: !browser && 'k
     await p.waitForSelector('#screen', { state: 'hidden' });
     await visible('#screen');
   });
-  await t.test('switches off while the picture is open, and on again', async () => {
+  await t.test('switches off while picture and console are open, and on again', async () => {
+    assert.equal(redirection.consoles, 1);
     await p.click('#off');
     await p.waitForSelector('dialog[open]');
     await p.click('dialog .primary');

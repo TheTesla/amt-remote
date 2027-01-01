@@ -6,6 +6,7 @@ const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const POWER = { on: 'Eingeschaltet', off: 'Ausgeschaltet', sleep: 'Energiesparmodus', hibernate: 'Ruhezustand', unknown: 'Zustand unbekannt' };
 
 let hosts = [];
+let plugins = [];
 let current = null; // { id, host, status, drives }
 let tab = 'screen';
 
@@ -31,7 +32,7 @@ const device = (method, url, body) => api(method, `/sessions/${current.id}${url}
 /* ---------- dialogs ---------- */
 
 /** Shows a dialog. submit() may throw; its message is shown and the dialog stays open. Resolves to null when cancelled. */
-function ask({ title, content = [], ok, submit = () => true, danger = false }) {
+function ask({ title, content = [], ok, cancel = 'Abbrechen', submit = () => true, danger = false }) {
   const d = $('#dialog');
   const form = $('form', d);
   const error = $('.error', d);
@@ -39,6 +40,7 @@ function ask({ title, content = [], ok, submit = () => true, danger = false }) {
   $('h2', d).textContent = title;
   $('.content', d).replaceChildren(...content);
   button.textContent = ok ?? '';
+  $('[value=cancel]', d).textContent = cancel;
   button.hidden = !ok;
   button.classList.toggle('danger', danger);
   error.hidden = true;
@@ -145,6 +147,7 @@ function enter(session) {
 }
 
 function leave() {
+  stopPressing();
   screen.disconnect();
   closeConsole();
   current = null;
@@ -180,6 +183,8 @@ function render() {
     $(`[data-drive=${kind}] span`).textContent = medium ? `${medium.name} (${size(medium.bytesRead)} von ${size(medium.size)} gelesen)` : 'leer';
   }
   $('#detach').hidden = !drives?.attached;
+  renderPlugins();
+  $('#menu-key-label').hidden = $('#boot').value !== 'menu';
   for (const t of $$('[role=tab]')) t.setAttribute('aria-selected', t.dataset.tab === tab);
   for (const p of $$('.panel')) p.hidden = p.dataset.panel !== tab;
   renderStage();
@@ -236,7 +241,7 @@ function renderStage() {
   const live = screenState === 'live';
   $('#screen').hidden = !live;
   $('#stage-message').hidden = live;
-  $$('.tools button[data-keys], #fullscreen').forEach((b) => { b.disabled = !live; });
+  $$('.tools button[data-keys], #fkeys button, #fullscreen').forEach((b) => { b.disabled = !live; });
   if (live) return;
   const [message, label, run] = screenObstacle();
   $('#stage-message p').textContent = message;
@@ -278,7 +283,13 @@ async function askConsent() {
 }
 
 $('#low-colour').onchange = () => { if (screen.active) screen.connect(current.id, { lowColour: $('#low-colour').checked }); };
-$$('[data-keys]').forEach((b) => { b.onclick = () => screen.sendCombo(b.dataset.keys); });
+const pressFor = (b, key) => { b.onclick = () => { screen.press(key); $('#screen').focus(); }; };
+$$('[data-keys]').forEach((b) => pressFor(b, b.dataset.keys));
+for (let n = 1; n <= 12; n++) {
+  const b = el('button', { title: `F${n} auf dem PC drücken`, 'data-fkey': `F${n}` }, `F${n}`);
+  pressFor(b, `F${n}`);
+  $('#fkeys').append(b);
+}
 $('#fullscreen').onclick = async () => {
   await $('#stage').requestFullscreen();
   navigator.keyboard?.lock?.().catch(() => {}); // lets Esc and Alt+Tab through where supported
@@ -311,8 +322,29 @@ $('#console-connect').onclick = openConsole;
 
 /* ---------- power ---------- */
 
+let pressing = null;
+/** Presses the key of the boot menu while the PC starts, until someone takes over here. */
+function pressWhileStarting(key) {
+  stopPressing();
+  const end = Date.now() + 40000;
+  pressing = setInterval(() => { if (Date.now() < end) screen.press(key); else stopPressing(); }, 500);
+  notify(`${key === 'Escape' ? 'Esc' : key} wird beim Start immer wieder gedrückt, bis du im Bild selbst etwas drückst.`, { label: 'Aufhören', run: () => { stopPressing(); $('#screen').focus(); } });
+}
+function stopPressing() {
+  if (!pressing) return;
+  clearInterval(pressing);
+  pressing = null;
+  notify(null);
+}
+for (const event of ['keydown', 'pointerdown']) $('#screen').addEventListener(event, stopPressing);
+$('#menu-key').value = localStorage.getItem('menu-key') ?? 'F11';
+$('#menu-key').onchange = () => localStorage.setItem('menu-key', $('#menu-key').value);
+$('#boot').onchange = render;
+
 async function power(action) {
-  const boot = $('#boot').value;
+  const choice = $('#boot').value;
+  const plugin = plugins.find((p) => choice === `plugin:${p.id}`);
+  const boot = plugin ? 'cd' : choice === 'menu' ? 'normal' : choice;
   const serial = tab === 'console';
   if (action !== 'on') {
     const yes = await ask({
@@ -321,11 +353,19 @@ async function power(action) {
     });
     if (!yes) return;
   }
-  if (action === 'off') closeScreen(); // the PC refuses to switch off while a picture is open
-  try { setStatus(await device('POST', '/power', { action, boot, serial })); } catch (e) { if (action === 'off' && current) startScreen(true); throw e; }
+  stopPressing();
+  if (action === 'off') { closeScreen(); closeConsole(); } // the PC refuses to switch off while one of them is open
+  else if (plugin) await attach({ cd: plugin.installed.image }, 'now');
+  try { setStatus(await device('POST', '/power', { action, boot, serial })); } catch (e) { if (action === 'off' && current) show(tab); throw e; }
   $('#boot').value = 'normal';
   notify(null);
-  if (action !== 'off' && tab === 'screen') startScreen(true);
+  if (action !== 'off') {
+    if (choice === 'menu' && tab !== 'screen') show('screen');
+    if (tab === 'screen') { startScreen(true); $('#screen').focus(); }
+    if (tab === 'console') { show('console'); terminal.focus(); }
+    if (choice === 'menu') pressWhileStarting($('#menu-key').value);
+    current.imageStart = ['cd', 'floppy'].includes(boot) ? { kind: boot, at: Date.now(), read: current.drives?.[boot]?.bytesRead } : null;
+  }
   setTimeout(poll, 3000);
 }
 for (const a of ['on', 'off', 'reset']) $(`#${a}`).onclick = guarded($(`#${a}`), () => power(a));
@@ -352,13 +392,16 @@ async function pickFile(kind) {
 }
 
 const chosen = {};
+async function attach(wanted, start) {
+  current.drives = await device('POST', '/drives', { ...wanted, start });
+  for (const k of ['cd', 'floppy']) chosen[k] = wanted[k];
+}
 async function attachDrive(kind) {
   const file = await pickFile(kind);
   if (!file) return;
   const wanted = { ...(current.drives?.attached ? chosen : {}), [kind]: file };
   notify('Image wird eingebunden …');
-  current.drives = await device('POST', '/drives', { ...wanted, start: $('#at-reboot').checked ? 'reboot' : 'now' });
-  for (const k of ['cd', 'floppy']) chosen[k] = wanted[k];
+  await attach(wanted, $('#at-reboot').checked ? 'reboot' : 'now');
   const done = $('#at-reboot').checked ? 'Das Image erscheint auf dem PC nach dem nächsten Start.' : 'Das Image ist eingebunden.';
   notify(done);
   setTimeout(() => { if ($('#notice-text').textContent === done) notify(null); }, 6000);
@@ -372,8 +415,52 @@ async function refreshDrives() {
   if (!d || current !== mine) return;
   if (current.drives?.attached && !d.attached && d.error) notify(d.error);
   current.drives = d;
+  const start = current.imageStart;
+  if (start && d[start.kind]?.bytesRead !== start.read) current.imageStart = null;
+  else if (start && Date.now() - start.at > 90000) {
+    current.imageStart = null;
+    notify('Der PC hat das Image beim Start nicht gelesen. Vermutlich bietet sein BIOS das durchgereichte Laufwerk nicht zum Starten an.');
+  }
   render();
 }
+
+/* ---------- plugins ---------- */
+
+/** Installed plugins are offered as something to start from. */
+function renderPlugins() {
+  const wanted = plugins.filter((p) => p.installed).map((p) => [`plugin:${p.id}`, `${p.name} ${p.installed.version}`]);
+  const shown = $$('#boot [value^="plugin:"]');
+  if (JSON.stringify(shown.map((o) => [o.value, o.textContent])) === JSON.stringify(wanted)) return;
+  shown.forEach((o) => o.remove());
+  $('#boot').append(...wanted.map(([value, name]) => el('option', { value }, name)));
+}
+
+async function managePlugins() {
+  const list = el('div');
+  const draw = () => list.replaceChildren(...plugins.map((p) => {
+    const state = text(p.installed ? `Version ${p.installed.version} ist installiert (${size(p.installed.size)}).` : 'Nicht installiert.');
+    const button = (label, busy, method) => {
+      const b = el('button', { type: 'button' }, label);
+      b.onclick = async () => {
+        $$('button', list).forEach((x) => { x.disabled = true; });
+        state.textContent = busy;
+        try {
+          const now = await api(method, `/plugins/${p.id}`);
+          plugins = plugins.map((x) => (x.id === p.id ? now : x));
+          renderPlugins();
+          draw();
+        } catch (e) { draw(); $('.error', list).textContent = e.message; $('.error', list).hidden = false; }
+      };
+      return b;
+    };
+    return el('div', { className: 'plugin' }, el('h3', {}, p.name), text(p.description), state, el('p', { className: 'error', role: 'alert', hidden: true }),
+      el('div', { className: 'row' }, button(p.installed ? 'Aktualisieren' : 'Installieren', 'Die neueste Version wird geladen …', 'POST'), p.installed ? button('Entfernen', 'Wird entfernt …', 'DELETE') : null));
+  }));
+  plugins = await api('GET', '/plugins');
+  draw();
+  await ask({ title: 'Plugins', cancel: 'Schließen', content: [list, text('Installierte Plugins stehen unter „Nächster Start“ zur Auswahl. Ihr Image wird dann als CD durchgereicht.')] });
+}
+$('#plugins').onclick = guarded($('#plugins'), managePlugins);
 
 /* ---------- information ---------- */
 
@@ -442,6 +529,7 @@ $('#quit').onclick = async () => {
 $('#add-host').onclick = addHost;
 $$('[role=tab]').forEach((t) => { t.onclick = () => show(t.dataset.tab); });
 
+plugins = await api('GET', '/plugins').catch(() => []);
 hosts = await api('GET', '/hosts').catch((e) => { $('#welcome h2').textContent = e.message; return []; });
 renderHosts();
 const saved = JSON.parse(sessionStorage.getItem('session') ?? 'null');

@@ -14,10 +14,11 @@ const redirection = await startRedirection({
   onDrive: (r, send, socket) => { redirection.host = new DriveHost(r, send, socket); return redirection.host.run(); },
 });
 web.screenOpen = () => redirection.screens > 0;
+web.consoleOpen = () => redirection.consoles > 0;
 setInterval(() => { redirection.refuse.KVM = web.state.CIM_KVMRedirectionSAP.EnabledState === '2' ? undefined : 3; }, 100).unref();
 const file = path.join(dir, 'hosts.json');
 fs.writeFileSync(file, JSON.stringify([{ id: 'demo', name: 'Simulierter PC', address: '127.0.0.1', user: 'admin', tls: false, fingerprint: null }]));
-const app = await startServer({ port: Number(process.env.PORT ?? 3651), file, ports: () => ({ web: web.port, redirection: redirection.port }) });
+const app = await startServer({ port: Number(process.env.PORT ?? 3651), file, pluginSource: process.env.PLUGIN_SOURCE, ports: () => ({ web: web.port, redirection: redirection.port }) });
 console.log(`Vorführung ohne echten PC: ${app.url}\nPasswort: P@ssw0rd   Zustimmungscode: 123456`);
 process.once('SIGINT', async () => { await app.close(); fs.rmSync(dir, { recursive: true }); process.exit(); });
 export { app, web, redirection };

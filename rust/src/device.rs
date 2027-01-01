@@ -238,7 +238,10 @@ impl Device {
                 r => return r.map(drop),
             }
         }
-        Err(Error::new(Code::PowerBusy, "Der PC lehnt das Ausschalten ab. Das passiert, solange irgendwo sein Bildschirm übertragen wird."))
+        Err(Error::new(
+            Code::PowerBusy,
+            "Der PC lehnt das Ausschalten ab. Das passiert, solange irgendwo sein Bildschirm übertragen wird oder seine Konsole offen ist.",
+        ))
     }
 
     async fn prepare_boot(&self, boot: Boot, serial: bool) -> Result<()> {

@@ -14,6 +14,7 @@
   <h1>AMT-Fernsteuerung</h1>
   <ul id="hosts" aria-label="PCs"></ul>
   <button id="add-host" class="quiet">PC hinzufügen</button>
+  <button id="plugins" class="quiet">Plugins</button>
   <p class="about"><button id="quit" class="quiet">Programm beenden</button><a href="https://github.com/TheTesla/amt-remote" target="_blank" rel="noopener">Quelltext (AGPL v3)</a></p>
 </aside>
 
@@ -38,6 +39,12 @@
             <option value="bios">ins BIOS</option>
             <option value="cd">von CD-Image</option>
             <option value="floppy">von Disketten-Image</option>
+            <option value="menu">ins Startmenü</option>
+          </select>
+        </label>
+        <label id="menu-key-label" hidden>mit Taste
+          <select id="menu-key">
+            <option>F7</option><option>F8</option><option>F9</option><option>F10</option><option selected>F11</option><option>F12</option><option value="Escape">Esc</option>
           </select>
         </label>
         <button id="on">Einschalten</button>
@@ -58,6 +65,7 @@
         <button data-keys="cad">Strg+Alt+Entf</button>
         <button data-keys="win">Windows-Taste</button>
         <button data-keys="altf4">Alt+F4</button>
+        <span id="fkeys" role="group" aria-label="Funktionstasten"></span>
         <button id="fullscreen">Vollbild</button>
         <label><input type="checkbox" id="low-colour"> Weniger Farben (schneller)</label>
         <span id="screen-info"></span>

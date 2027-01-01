@@ -1,6 +1,6 @@
 {
   "name": "amt-remote",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Fernsteuerung für PCs mit Intel AMT (optimiert für Haswell / AMT 9.x): Bildschirm, Laufwerke, Konsole, Strom",
   "type": "module",
   "private": true,

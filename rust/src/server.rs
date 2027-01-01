@@ -7,6 +7,7 @@ use crate::{
     drives::{DriveState, Drives, Start},
     error::{Code, Error, Result},
     files,
+    plugins::{self, Plugins},
     redirection::{self, Channel},
     serial,
     store::{NewHost, Store},
@@ -53,6 +54,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
 
 struct App {
     store: Mutex<Store>,
+    plugins: Plugins,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     key: String,
     /// Key of the link given to the browser; valid once, because other users can see it in the process list.
@@ -98,6 +100,7 @@ fn same(a: &str, b: &str) -> bool {
 pub async fn run(
     listener: TcpListener,
     store: Store,
+    plugins: Plugins,
     device_ports: Option<(u16, u16)>,
     stop: CancellationToken,
     started: impl FnOnce(&str, &str),
@@ -111,6 +114,7 @@ pub async fn run(
     let ticket = random_hex(24);
     let app = Arc::new(App {
         store: Mutex::new(store),
+        plugins,
         sessions: Mutex::default(),
         key: random_hex(24),
         ticket: Mutex::new(Some(ticket.clone())),
@@ -124,6 +128,8 @@ pub async fn run(
         .route("/api/hosts", get(list_hosts).post(add_host))
         .route("/api/hosts/{id}", delete(remove_host))
         .route("/api/quit", post(quit))
+        .route("/api/plugins", get(list_plugins))
+        .route("/api/plugins/{id}", post(install_plugin).delete(uninstall_plugin))
         .route("/api/files", get(list_files))
         .route("/api/sessions", post(connect))
         .route("/api/sessions/{id}", get(status).delete(disconnect))
@@ -227,6 +233,16 @@ async fn add_host(State(app): Shared, body: Bytes) -> Result<Json<Value>> {
 async fn remove_host(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>> {
     app.store.lock().unwrap().remove(&id)?;
     Ok(Json(json!({})))
+}
+
+async fn list_plugins(State(app): Shared) -> Result<Json<Vec<plugins::State>>> {
+    app.plugins.list().await.map(Json)
+}
+async fn install_plugin(State(app): Shared, Path(id): Path<String>) -> Result<Json<plugins::State>> {
+    app.plugins.install(&id).await.map(Json)
+}
+async fn uninstall_plugin(State(app): Shared, Path(id): Path<String>) -> Result<Json<plugins::State>> {
+    app.plugins.uninstall(&id).await.map(Json)
 }
 
 #[derive(Deserialize)]

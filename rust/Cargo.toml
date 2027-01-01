@@ -1,6 +1,6 @@
 [package]
 name = "amt-remote"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 repository = "https://github.com/TheTesla/amt-remote"
@@ -13,6 +13,7 @@ static = ["openssl/vendored"] # brings its own OpenSSL
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 bytes = "1"
+flate2 = "1"
 futures-util = "0.3"
 getrandom = "0.3"
 http-body-util = "0.1"
@@ -20,6 +21,7 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 md-5 = "0.10"
 openssl = "0.10" # rustls has no TLS 1.0/1.1, which AMT 9 needs
+openssl-probe = "0.1" # finds the system's certificates for the static build
 roxmltree = "0.20"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

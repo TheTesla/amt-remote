@@ -20,10 +20,10 @@ async function forwarder(port) {
   return { port: server.address().port, close: () => { open.forEach((s) => s.destroy()); server.close(); } };
 }
 
-async function startRust({ port = 0, file, ports }) {
+async function startRust({ port = 0, file, ports, pluginSource }) {
   const web = await forwarder(() => ports().web);
   const redirection = await forwarder(() => ports().redirection);
-  const child = spawn(binary, ['--port', String(port), '--list', file, '--device-ports', `${web.port},${redirection.port}`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(binary, ['--port', String(port), '--list', file, '--device-ports', `${web.port},${redirection.port}`, ...(pluginSource ? ['--plugin-source', pluginSource] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
   const stop = () => child.kill();
   process.once('exit', stop); // also when the caller just exits
   child.once('exit', () => process.off('exit', stop));

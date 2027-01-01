@@ -26,7 +26,7 @@ export class Reader {
 
 /** Simulates the redirection port (16994) with serial, screen and drive channels. */
 export async function startRedirection({ port = 0, user = 'admin', password = 'P@ssw0rd', tls, refuse = {}, chunk = 0, mute = false, onDrive, screen } = {}) {
-  const dev = { serialInput: '', serialDelay: 0, screens: 0, largestSerialMessage: 0, keepAlives: 0, refuse, input: [], sockets: new Set() };
+  const dev = { serialInput: '', serialDelay: 0, screens: 0, consoles: 0, largestSerialMessage: 0, keepAlives: 0, refuse, input: [], sockets: new Set() };
   dev.dropAll = () => dev.sockets.forEach((s) => s.destroy());
 
   async function session(socket) {
@@ -61,7 +61,11 @@ export async function startRedirection({ port = 0, user = 'admin', password = 'P
       break;
     }
 
-    if (type === 'SOL') return serial(r, send, socket);
+    if (type === 'SOL') {
+      dev.consoles++;
+      socket.on('close', () => { dev.consoles--; });
+      return serial(r, send);
+    }
     if (type === 'KVMR') {
       await r.read(8);
       send([0x41, 0, 0, 0, 0, 0, 0, 0]);

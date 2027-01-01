@@ -30,6 +30,11 @@ aside { padding: 1rem; border-right: 1px solid var(--line); overflow: auto; }
 #hosts .open span { display: block; color: var(--muted); font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; }
 #hosts .remove { color: var(--muted); font-size: 0.8125rem; padding: 0.35rem; }
 
+.plugin { display: grid; gap: 0.5rem; }
+.plugin h3, .plugin p { margin: 0; font-size: 1rem; }
+.plugin .row { display: flex; gap: 0.5rem; }
+
+#plugins { display: block; margin-top: 0.5rem; }
 .about { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; margin: 2rem 0 0; }
 .about a { color: var(--muted); font-size: 0.8125rem; }
 
@@ -57,7 +62,9 @@ nav button[aria-selected=true] { background: var(--bg); border-color: var(--line
 #stage-message { color: #dfe7e5; text-align: center; padding: 1rem; max-width: 34rem; }
 #stage-message button { background: #58b3bd; border-color: #58b3bd; color: #0c1716; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border-top: 1px solid var(--line); }
-.tools span { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+.tools > span:last-child, #console-info { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+#fkeys { display: flex; gap: 0.15rem; }
+#fkeys button { padding: 0.35rem 0.4rem; }
 #terminal { flex: 1; min-height: 0; overflow: auto; background: #0b0e0e; padding: 0.75rem; }
 #info { overflow: auto; padding: 1rem; }
 #info h3 { font-size: 1rem; margin: 1.25rem 0 0.35rem; }

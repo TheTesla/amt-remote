@@ -92,7 +92,7 @@ export async function startWsman({ port = 0, user = 'admin', password = 'P@ssw0r
       case 'CIM_KVMRedirectionSAP.RequestStateChange': state[cls].EnabledState = String(a.RequestedState); return 0;
       case 'AMT_RedirectionService.RequestStateChange': state[cls].EnabledState = String(a.RequestedState); return 0;
       case 'CIM_PowerManagementService.RequestPowerStateChange':
-        if (Number(a.PowerState) === 8 && dev.screenOpen?.()) return 2; // as seen on AMT 9.1.1
+        if (Number(a.PowerState) === 8 && (dev.screenOpen?.() || dev.consoleOpen?.())) return 2; // as seen on AMT 9.1.1
         state.CIM_ServiceAvailableToElement[0].PowerState = String({ 8: 8 }[a.PowerState] ?? 2);
         dev.onPower?.(Number(a.PowerState));
         return 0;

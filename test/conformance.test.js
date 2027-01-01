@@ -10,13 +10,14 @@ import { startWsman } from '../sim/wsman.js';
 import { startRedirection } from '../sim/redirection.js';
 import { DriveHost } from '../sim/drives.js';
 import { makeCertificate } from '../sim/certificate.js';
+import { startMemtestSite } from '../sim/memtest.js';
 
 const CD = 0xb0; const FLOPPY = 0xa0;
-async function setup(t, { tls, drive, chunk } = {}) {
+async function setup(t, { tls, drive, chunk, pluginSource } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conf-'));
   const web = await startWsman({ tls });
   const redir = await startRedirection({ tls, chunk, onDrive: (r, s, sock) => { redir.host = new DriveHost(r, s, sock, drive); return redir.host.run(); } });
-  const app = await startServer({ port: 0, file: path.join(dir, 'hosts.json'), ports: () => ({ web: web.port, redirection: redir.port }) });
+  const app = await startServer({ port: 0, file: path.join(dir, 'hosts.json'), pluginSource, ports: () => ({ web: web.port, redirection: redir.port }) });
   t.after(async () => { await app.close(); await web.close(); await redir.close(); fs.rmSync(dir, { recursive: true }); });
   const cookie = (await fetch(app.url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
   const api = async (method, url, body) => {
@@ -234,4 +235,37 @@ test('quits when the page asks for it, but not without the key', async (t) => {
     await new Promise((r) => { setTimeout(r, 50); });
   }
   assert.fail('läuft noch');
+});
+
+test('the Memtest86+ plugin installs the newest version, updates and uninstalls it', async (t) => {
+  const old = Buffer.alloc(40960, 1); const iso = Buffer.alloc(61440, 2);
+  const site = await startMemtestSite({ '9.9': old, '8.10': old });
+  t.after(site.close);
+  const s = await setup(t, { pluginSource: site.url });
+  const list = async () => (await s.api('GET', '/plugins')).body;
+  assert.deepEqual((await list()).map((p) => [p.id, p.name, p.installed]), [['memtest86plus', 'Memtest86+', null]]);
+  const first = (await s.api('POST', '/plugins/memtest86plus')).body.installed;
+  assert.equal(first.version, '9.9');
+  site.versions['9.20'] = iso;
+  const { installed } = (await s.api('POST', '/plugins/memtest86plus')).body;
+  assert.deepEqual([installed.version, installed.size], ['9.20', iso.length]);
+  assert.ok(fs.readFileSync(installed.image).equals(iso));
+  assert.ok(!fs.existsSync(first.image), 'the old version is gone');
+  assert.deepEqual((await list())[0].installed, installed);
+  assert.equal((await s.api('POST', `${s.at}/drives`, { cd: installed.image })).body.cd.size, iso.length);
+  assert.equal((await s.api('DELETE', '/plugins/memtest86plus')).body.installed, null);
+  assert.ok(!fs.existsSync(installed.image));
+  assert.equal((await s.api('POST', '/plugins/unknown')).status, 404);
+});
+
+test('a damaged plugin download is refused and the installed version stays', async (t) => {
+  const site = await startMemtestSite({ '9.10': Buffer.alloc(40960, 1) });
+  t.after(site.close);
+  const s = await setup(t, { pluginSource: site.url });
+  const { installed } = (await s.api('POST', '/plugins/memtest86plus')).body;
+  Object.assign(site, { damaged: true, versions: { '9.20': Buffer.alloc(40960, 2) } });
+  const r = await s.api('POST', '/plugins/memtest86plus');
+  assert.deepEqual([r.status, r.body.error.code], [502, 'PLUGIN']);
+  assert.match(r.body.error.message, /Prüfsumme/);
+  assert.deepEqual((await s.api('GET', '/plugins')).body[0].installed, installed);
 });

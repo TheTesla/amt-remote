@@ -7,7 +7,8 @@ Steuert PCs mit Intel AMT aus dem Browser, auch wenn kein Betriebssystem läuft.
 - **Bildschirm:** Livebild mit Maus und Tastatur, Vollbild, Zustimmungscode
 - **Konsole:** serielle Konsole (Serial over LAN)
 - **Laufwerke:** ISO- und Disketten-Images durchreichen (nur lesbar) und davon starten
-- **Strom:** einschalten, ausschalten, neu starten, ins BIOS starten
+- **Strom:** einschalten, ausschalten, neu starten, ins BIOS oder ins Startmenü starten
+- **Plugins:** Memtest86+ laden und als Image zum Starten anbieten
 - **Info:** Hardware und Ereignisprotokoll
 
 ## Starten
@@ -18,6 +19,14 @@ Das AppImage von der [Release-Seite](https://github.com/TheTesla/amt-remote/rele
     ./AMT-Fernsteuerung-*.AppImage
 
 Beenden mit „Programm beenden“ in der Oberfläche oder Strg+C im Terminal. `--help` zeigt alle Optionen.
+
+## Startmenü und Funktionstasten
+
+Alle F-Tasten gehen an den PC, auch über die Knöpfe unter dem Bild. Unter „Nächster Start“ drückt „ins Startmenü“ die gewählte Taste während des Starts so lange, bis das Menü bedient wird. Welche Taste die richtige ist, zeigt der PC beim Einschalten an: Supermicro nutzt F11, andere Hersteller F7, F8, F9, F12 oder Esc.
+
+## Memtest86+
+
+„Plugins“ → „Installieren“ lädt die neueste Version von [memtest.org](https://memtest.org/) und prüft ihre Prüfsumme. Danach steht Memtest86+ unter „Nächster Start“: Das Programm reicht das Image als CD durch und weist den PC an, davon zu starten. Das BIOS muss das unterstützen. Liest der PC das Image nicht, meldet die Oberfläche das nach 90 Sekunden. „Aktualisieren“ holt eine neuere Version. Die Images liegen in `~/.config/intlremote/plugins`.
 
 ## Selbst bauen
 
@@ -36,9 +45,10 @@ Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung
 - **Bildschirm:** Livebild vom BIOS bis zur Anmeldung des Betriebssystems, Maus, Tastatur, Wechsel der Auflösung, weniger Farben
 - **Konsole:** BIOS-Ausgabe, GRUB, Anmeldung und Arbeiten unter Linux
 - **Laufwerke:** Linux vom Image gestartet, ganzes Image gelesen (36 MB in 35 s), SHA-256 stimmt
-- **Strom:** einschalten, ausschalten, neu starten, ins BIOS-Menü starten
+- **Strom:** einschalten, ausschalten, neu starten, ins BIOS-Menü und mit F11 ins Startmenü starten
+- **Plugin:** Memtest86+ 9.20 geladen und durchgereicht, aber vom BIOS nicht gestartet (siehe unten)
 
-**Einschränkung:** Das BIOS dieses Boards startet nicht direkt vom durchgereichten Image, es bietet das Laufwerk gar nicht erst an. Über GRUB geht es trotzdem, etwa für Memtest86+ (`c` drücken; `hd0` ist nach `pata` nicht mehr erreichbar, deshalb alle Module vorher laden):
+**Einschränkung:** Das BIOS dieses Boards startet nicht direkt vom durchgereichten Image, es bietet das Laufwerk gar nicht erst an, weder im Startmenü (F11) noch im BIOS-Menü oder in der EFI-Shell. Das gilt für Warm- und Kaltstart, mit und ohne AMT-Startvorgabe. Die Hardware antwortet dort richtig, die Firmware legt nur kein Laufwerk an. Die eingeblendete Taste F7 („One Time Boot Menu“) bewirkt nichts, weder am Bildschirm noch über die Konsole. Über GRUB geht es trotzdem, etwa für Memtest86+ (`c` drücken; `hd0` ist nach `pata` nicht mehr erreichbar, deshalb alle Module vorher laden):
 
     insmod ls
     insmod iso9660
@@ -58,7 +68,7 @@ Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung
 
 ## Hinweise zu AMT 9
 
-- Solange der Bildschirm übertragen wird, lehnt AMT das Ausschalten ab. Die Oberfläche beendet ihr eigenes Bild deshalb vorher; ein zweites offenes Fenster muss man selbst schließen.
+- Solange der Bildschirm übertragen wird oder die Konsole offen ist, lehnt AMT das Ausschalten ab. Die Oberfläche schließt deshalb vorher beides; ein zweites offenes Fenster muss man selbst schließen.
 - Für einen Server ohne Person davor lässt sich der Zustimmungscode unter „Info“ abschalten. Danach schützt nur noch das AMT-Passwort den Bildschirm.
 - Ist beim Start kein Monitor an der Intel-Grafik angeschlossen, kann das Bild schwarz bleiben.
 - Antwortet AMT gar nicht mehr, hilft es, den PC 30 Sekunden ganz vom Strom zu trennen.
@@ -84,6 +94,7 @@ Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung
 | `src/redirection.js` | Öffnet die Kanäle auf Port 16994/16995 |
 | `src/serial.js`, `src/drives.js`, `src/atapi.js` | Konsole und Laufwerke |
 | `src/server.js`, `src/store.js` | Lokaler Server und PC-Liste |
+| `src/plugins.js` | Plugins laden und prüfen |
 | `public/` | Oberfläche; `rfb.js` dekodiert das Bild |
 | `packaging/` | AppImage und Lizenztexte |
 | `sim/` | Nachgebauter AMT-PC für Tests und Vorführung |
