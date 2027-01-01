@@ -15,6 +15,7 @@ const redirection = await startRedirection({
 });
 web.screenOpen = () => redirection.screens > 0;
 web.consoleOpen = () => redirection.consoles > 0;
+web.drivesOpen = () => redirection.drives > 0;
 setInterval(() => { redirection.refuse.KVM = web.state.CIM_KVMRedirectionSAP.EnabledState === '2' ? undefined : 3; }, 100).unref();
 const file = path.join(dir, 'hosts.json');
 fs.writeFileSync(file, JSON.stringify([{ id: 'demo', name: 'Simulierter PC', address: '127.0.0.1', user: 'admin', tls: false, fingerprint: null }]));

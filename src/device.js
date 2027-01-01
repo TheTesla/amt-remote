@@ -85,7 +85,7 @@ export class AmtDevice {
     for (let attempt = 1; ; attempt++) {
       try { return await this.#w.invoke('CIM_PowerManagementService', 'RequestPowerStateChange', args); } catch (e) {
         if (action !== 'off' || e.code !== 'RETURN_VALUE') throw e;
-        if (attempt === 5) throw new AmtError('POWER_BUSY', 'Der PC lehnt das Ausschalten ab. Das passiert, solange irgendwo sein Bildschirm übertragen wird oder seine Konsole offen ist.');
+        if (attempt === 5) throw new AmtError('POWER_BUSY', 'Der PC lehnt das Ausschalten ab. Das passiert, solange irgendwo sein Bildschirm übertragen wird, seine Konsole offen oder ein Image eingebunden ist.');
       }
       await new Promise((r) => { setTimeout(r, 400); });
     }

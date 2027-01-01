@@ -26,7 +26,7 @@ export class Reader {
 
 /** Simulates the redirection port (16994) with serial, screen and drive channels. */
 export async function startRedirection({ port = 0, user = 'admin', password = 'P@ssw0rd', tls, refuse = {}, chunk = 0, mute = false, onDrive, screen } = {}) {
-  const dev = { serialInput: '', serialDelay: 0, screens: 0, consoles: 0, largestSerialMessage: 0, keepAlives: 0, refuse, input: [], sockets: new Set() };
+  const dev = { serialInput: '', serialDelay: 0, screens: 0, consoles: 0, drives: 0, failScreens: 0, largestSerialMessage: 0, keepAlives: 0, refuse, input: [], sockets: new Set() };
   dev.dropAll = () => dev.sockets.forEach((s) => s.destroy());
 
   async function session(socket) {
@@ -67,13 +67,18 @@ export async function startRedirection({ port = 0, user = 'admin', password = 'P
       return serial(r, send);
     }
     if (type === 'KVMR') {
+      if (dev.failScreens > 0) { dev.failScreens--; return socket.destroy(); } // like a PC that was just switched on
       await r.read(8);
       send([0x41, 0, 0, 0, 0, 0, 0, 0]);
       dev.screens++;
       socket.on('close', () => { dev.screens--; });
       return serveScreen(r, send, dev, screen);
     }
-    if (type === 'IDER') return onDrive?.(r, send, socket);
+    if (type === 'IDER') {
+      dev.drives++;
+      socket.on('close', () => { dev.drives--; });
+      return onDrive?.(r, send, socket);
+    }
   }
 
   async function serial(r, send) {

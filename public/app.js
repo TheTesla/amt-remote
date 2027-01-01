@@ -205,14 +205,15 @@ function show(name) {
 let screenState = 'closed';
 let screenReason = null;
 let liveSince = 0;
+let startingUntil = 0; // a PC that is just starting may not show a picture yet
 const screen = new ScreenView($('#screen'), {
   onState(state, message) {
     screenState = state;
     screenReason = message ?? null;
     if (state === 'live') { liveSince = Date.now(); $('#screen').focus(); }
     else $('#screen-info').textContent = '';
-    // A picture that had been running can be lost when the PC restarts. Only then try once more, so failures do not loop.
-    if (state === 'closed' && liveSince && Date.now() - liveSince > 5000) {
+    // A picture that had been running can be lost when the PC restarts. Otherwise failures do not loop.
+    if (state === 'closed' && (Date.now() < startingUntil || (liveSince && Date.now() - liveSince > 5000))) {
       const mine = current;
       setTimeout(() => { if (current && current === mine && screenState === 'closed') startScreen(true); }, 1500);
     }
@@ -359,6 +360,7 @@ async function power(action) {
   try { setStatus(await device('POST', '/power', { action, boot, serial })); } catch (e) { if (action === 'off' && current) show(tab); throw e; }
   $('#boot').value = 'normal';
   notify(null);
+  startingUntil = action === 'off' ? 0 : Date.now() + 60000;
   if (action !== 'off') {
     if (choice === 'menu' && tab !== 'screen') show('screen');
     if (tab === 'screen') { startScreen(true); $('#screen').focus(); }

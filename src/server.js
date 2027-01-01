@@ -74,13 +74,17 @@ export async function startServer({ port = 3650, file, pluginSource, ports = (h)
     const drives = await openDrives(s.target, { cd, floppy, start });
     if (!sessions.has(s.id)) { drives.close(); session(s.id); }
     s.drives = drives;
+    s.images = { cd, floppy, start };
     drives.on('close', (e) => { if (s.drives === drives) { s.drives = null; s.driveError = e?.message ?? null; } });
     return driveState(s);
   }
 
   async function power(s, { action, boot = 'normal', serial = false }) {
     if ((boot === 'cd' && !s.drives?.stats.cd) || (boot === 'floppy' && !s.drives?.stats.floppy)) throw new AmtError('INPUT', 'Zum Starten vom Image muss es zuerst eingebunden sein.');
-    await s.device.power(action, boot, { serial: serial === true });
+    // The PC refuses to switch off while images are attached.
+    const again = action === 'off' && s.drives ? s.images : null;
+    if (again) { s.drives.close(); s.drives = null; }
+    try { await s.device.power(action, boot, { serial: serial === true }); } finally { if (again) await attach(s, again).catch(() => {}); }
     return s.device.status();
   }
 

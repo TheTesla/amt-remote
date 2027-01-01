@@ -215,6 +215,18 @@ test('the PC cannot be switched off while the picture is open; once it closes, i
   assert.equal((await s.api('POST', `${s.at}/power`, { action: 'off' })).body.power, 'off');
 });
 
+test('switching off works with an image attached, which is there again afterwards', async (t) => {
+  const s = await setup(t);
+  const cd = path.join(s.dir, 'boot.iso');
+  fs.writeFileSync(cd, Buffer.alloc(4096));
+  s.web.drivesOpen = () => s.redir.drives > 0;
+  await s.api('POST', `${s.at}/drives`, { cd });
+  assert.equal((await s.api('POST', `${s.at}/power`, { action: 'off' })).body.power, 'off');
+  assert.equal((await s.api('GET', `${s.at}/drives`)).body.cd?.name, 'boot.iso');
+  assert.equal(s.redir.drives, 1);
+  assert.equal((await s.api('POST', `${s.at}/power`, { action: 'on', boot: 'cd' })).status, 200);
+});
+
 test('the consent policy cannot change while the picture is open; once it closes, it can', async (t) => {
   const s = await setup(t);
   let open = true;

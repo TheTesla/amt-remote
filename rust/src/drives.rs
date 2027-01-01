@@ -33,6 +33,14 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// Receive timeout 30 s, no send timeout, heartbeat 20 s, protocol version 1.
 const OPEN: [u8; 10] = [0x30, 0x75, 0, 0, 0x20, 0x4e, 1, 0, 0, 0];
 
+/// Which images to attach, and when the PC sees them.
+#[derive(Clone)]
+pub struct Images {
+    pub cd: Option<PathBuf>,
+    pub floppy: Option<PathBuf>,
+    pub start: Start,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Start {
     Now,
@@ -70,6 +78,7 @@ pub struct DriveState {
 
 /// A running session. Dropping it ends the session.
 pub struct Drives {
+    images: Images,
     cd: Option<Arc<Medium>>,
     floppy: Option<Arc<Medium>>,
     error: Arc<Mutex<Option<String>>>,
@@ -78,7 +87,8 @@ pub struct Drives {
 }
 
 impl Drives {
-    pub async fn open(target: &Target, cd: Option<PathBuf>, floppy: Option<PathBuf>, start: Start) -> Result<Self> {
+    pub async fn open(target: &Target, images: Images) -> Result<Self> {
+        let Images { cd, floppy, start } = images.clone();
         if cd.is_none() && floppy.is_none() {
             return Err(Error::new(Code::Image, "Kein Image ausgewählt."));
         }
@@ -91,7 +101,7 @@ impl Drives {
         let info = |i: &Option<Image>| i.as_ref().map(|i| i.info.clone());
         let (error, stop) = (Arc::new(Mutex::new(None)), CancellationToken::new());
         let (ready, opened) = oneshot::channel();
-        let mut drives = Self { cd: info(&cd), floppy: info(&floppy), error: error.clone(), stop: stop.clone(), task: None };
+        let mut drives = Self { images, cd: info(&cd), floppy: info(&floppy), error: error.clone(), stop: stop.clone(), task: None };
         drives.task = Some(tokio::spawn(async move {
             if let Err(e) = session(stream, cd, floppy, start, ready, stop).await {
                 *error.lock().unwrap() = Some(e.message);
@@ -121,6 +131,9 @@ impl Drives {
 
     fn running(&self) -> bool {
         self.task.as_ref().is_some_and(|t| !t.is_finished())
+    }
+    pub fn images(&self) -> Images {
+        self.images.clone()
     }
     pub fn has(&self, drive: Drive) -> bool {
         self.running()

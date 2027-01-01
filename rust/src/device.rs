@@ -240,7 +240,7 @@ impl Device {
         }
         Err(Error::new(
             Code::PowerBusy,
-            "Der PC lehnt das Ausschalten ab. Das passiert, solange irgendwo sein Bildschirm übertragen wird oder seine Konsole offen ist.",
+            "Der PC lehnt das Ausschalten ab. Das passiert, solange irgendwo sein Bildschirm übertragen wird, seine Konsole offen oder ein Image eingebunden ist.",
         ))
     }
 

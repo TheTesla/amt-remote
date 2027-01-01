@@ -4,7 +4,7 @@ use crate::{
     atapi::Drive,
     device::{Action, Boot, Device, Event, Hardware, Status},
     digest::random_hex,
-    drives::{DriveState, Drives, Start},
+    drives::{DriveState, Drives, Images, Start},
     error::{Code, Error, Result},
     files,
     plugins::{self, Plugins},
@@ -303,6 +303,24 @@ async fn connect(State(app): Shared, body: Bytes) -> Result<Json<Connected>> {
 }
 
 impl Session {
+    /// The PC refuses to switch off while images are attached, so they are detached meanwhile.
+    async fn switch_off(&self) -> Result<()> {
+        let mut slot = self.drives.lock().await;
+        let images = slot.as_ref().filter(|d| d.state().attached).map(Drives::images);
+        if images.is_some()
+            && let Some(d) = slot.take()
+        {
+            d.close().await;
+        }
+        let result = self.device.power(Action::Off, Boot::Normal, false).await;
+        if let Some(images) = images
+            && !self.stop.is_cancelled()
+        {
+            *slot = Drives::open(&self.target, images).await.ok();
+        }
+        result
+    }
+
     async fn end(&self) {
         self.stop.cancel();
         if let Some(d) = self.drives.lock().await.take() {
@@ -343,7 +361,11 @@ async fn power(State(app): Shared, Path(id): Path<String>, body: Bytes) -> Resul
     {
         return Err(Error::new(Code::Input, "Zum Starten vom Image muss es zuerst eingebunden sein."));
     }
-    s.device.power(p.action, p.boot, p.serial).await?;
+    if p.action == Action::Off {
+        s.switch_off().await?;
+    } else {
+        s.device.power(p.action, p.boot, p.serial).await?;
+    }
     s.device.status().await.map(Json)
 }
 async fn features(State(app): Shared, Path(id): Path<String>) -> Result<Json<Status>> {
@@ -406,7 +428,7 @@ async fn attach(State(app): Shared, Path(id): Path<String>, body: Bytes) -> Resu
     if let Some(old) = slot.take() {
         old.close().await;
     }
-    let new = Drives::open(&s.target, a.cd, a.floppy, start).await?;
+    let new = Drives::open(&s.target, Images { cd: a.cd, floppy: a.floppy, start }).await?;
     if s.stop.is_cancelled() {
         new.close().await;
         return Err(Error::new(Code::Gone, "Die Verbindung besteht nicht mehr. Bitte neu verbinden."));

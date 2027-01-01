@@ -48,7 +48,7 @@ Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung
 - **Strom:** einschalten, ausschalten, neu starten, ins BIOS-Menü und mit F11 ins Startmenü starten
 - **Plugin:** Memtest86+ 9.20 geladen und durchgereicht, aber vom BIOS nicht gestartet (siehe unten)
 
-**Einschränkung:** Das BIOS dieses Boards startet nicht direkt vom durchgereichten Image, es bietet das Laufwerk gar nicht erst an, weder im Startmenü (F11) noch im BIOS-Menü oder in der EFI-Shell. Das gilt für Warm- und Kaltstart, mit und ohne AMT-Startvorgabe. Die Hardware antwortet dort richtig, die Firmware legt nur kein Laufwerk an. Die eingeblendete Taste F7 („One Time Boot Menu“) bewirkt nichts, weder am Bildschirm noch über die Konsole. Über GRUB geht es trotzdem, etwa für Memtest86+ (`c` drücken; `hd0` ist nach `pata` nicht mehr erreichbar, deshalb alle Module vorher laden):
+**Einschränkung:** Das BIOS dieses Boards startet nicht direkt vom durchgereichten Image, es bietet das Laufwerk gar nicht erst an, weder im Startmenü (F11) noch im BIOS-Menü oder in der EFI-Shell. Das gilt für Warm- und Kaltstart, mit und ohne AMT-Startvorgabe, und auch mit „Launch Storage OpROM Policy: Legacy Only“. Die Hardware antwortet dort richtig, die Firmware legt nur kein Laufwerk an. Die eingeblendete Taste F7 („One Time Boot Menu“) bewirkt nichts, weder am Bildschirm noch über die Konsole. Über GRUB geht es trotzdem, etwa für Memtest86+ (`c` drücken; `hd0` ist nach `pata` nicht mehr erreichbar, deshalb alle Module vorher laden):
 
     insmod ls
     insmod iso9660
@@ -68,7 +68,7 @@ Supermicro X10SAE (BIOS 2.2a), Xeon E3-1268L v3, AMT 9.1.1, mit der Rust-Fassung
 
 ## Hinweise zu AMT 9
 
-- Solange der Bildschirm übertragen wird oder die Konsole offen ist, lehnt AMT das Ausschalten ab. Die Oberfläche schließt deshalb vorher beides; ein zweites offenes Fenster muss man selbst schließen.
+- Solange der Bildschirm übertragen wird, die Konsole offen oder ein Image eingebunden ist, lehnt AMT das Ausschalten ab. Das Programm beendet deshalb vorher alles drei und bindet das Image danach wieder ein; ein zweites offenes Fenster muss man selbst schließen.
 - Für einen Server ohne Person davor lässt sich der Zustimmungscode unter „Info“ abschalten. Danach schützt nur noch das AMT-Passwort den Bildschirm.
 - Ist beim Start kein Monitor an der Intel-Grafik angeschlossen, kann das Bild schwarz bleiben.
 - Antwortet AMT gar nicht mehr, hilft es, den PC 30 Sekunden ganz vom Strom zu trennen.

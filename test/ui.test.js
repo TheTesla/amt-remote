@@ -210,12 +210,13 @@ test('the page controls a PC from adding it to quitting', { skip: !browser && 'k
     await p.waitForSelector('#screen', { state: 'hidden' });
     await visible('#screen');
   });
-  await t.test('switches off while picture and console are open, and on again', async () => {
-    assert.equal(redirection.consoles, 1);
+  await t.test('switches off while picture, console and image are open, and on again', async () => {
+    assert.deepEqual([redirection.consoles, redirection.drives], [1, 1]);
     await p.click('#off');
     await p.waitForSelector('dialog[open]');
     await p.click('dialog .primary');
     await power('Ausgeschaltet');
+    redirection.failScreens = 2; // as on the real PC, the picture is not ready at once
     await p.click('#on');
     await visible('#screen');
   });
